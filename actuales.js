@@ -192,7 +192,7 @@ export function antes(base, { filas, avisos, actual }, v, ahora) {
     return normal == null || poco == null ? null : { dia: f, normal, poco, origen: 'motor', estado: 'del motor', ...(suyas[0].hora ? { desde: suyas[0].hora } : {}) };
   };
   const desde = recuento?.ultima?.dia ?? recuento?.sinAyer ?? dia(recuento?.tienda ?? recuento?.cuando ?? hoy);
-  const prevision = prever(v, { saca, desde, hoy, recogidas: base.recogidas ?? [], cerrados: base.ajustes.cerrado, motor, motorDe: actual });
+  const prevision = prever(v, { saca, desde, hoy, recogidas: base.recogidas ?? [], cerrados: base.ajustes.cerrado, motor, motorDe: actual, maquinas: base.maquinas });
 
   const usados = deExcel ? ['casa', 'estanco'].filter((s) => usa[s] && !usa[s].app).map((s) => [EN[s].toLowerCase(), usa[s].cuando]) : [];
   const deAntes = (base.avisosMano ?? []).filter((a) => !(deExcel && !est?.app && a.startsWith('En el recuento hay')) && !(saca?.pago !== base.saca?.pago && a.startsWith('La saca era para')));

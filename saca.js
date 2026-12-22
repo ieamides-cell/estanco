@@ -81,7 +81,7 @@ export function calcular(d, apuntes = []) {
     if (!p.vence) { pon('aparte', p.texto, p.importe, 'sin fecha: no está restado'); avisos.push(`${p.texto}: falta la fecha de pago`); continue; }
     if (dia(p.vence) > pago) continue;
     const vencido = dia(p.vence) < dia(ahora);
-    pon('antes', p.texto, p.importe, `${vencido ? 'venció' : 'vence'} el ${corta(p.vence)}${vencido ? ', sin confirmar' : ''}`);
+    pon('antes', p.texto, p.importe, `${vencido ? 'venció' : 'vence'} el ${corta(p.vence)}${vencido ? ', sin confirmar' : ''}`, { dia: dia(p.vence) });
     if (p.importe == null) incompleta.push(p.texto);
     if (!p.con) avisos.push(`${p.texto}: no dice con qué dinero se paga. Se resta por prudencia`);
   }
@@ -255,7 +255,7 @@ export function calcular(d, apuntes = []) {
     return { con, texto: diceSegun(con, nombres), normal: falta('normal') + deja('normal'), poco: falta('poco') + deja('poco') };
   });
   return {
-    lineas, avisos, incompleta: [...new Set(incompleta)], total, segun,
+    lineas, avisos, incompleta: [...new Set(incompleta)], total, segun, pago,
     normal: falta('normal'), poco: falta('poco'), normalSin: falta('normal', sinExtra), pocoSin: falta('poco', sinExtra),
   };
 }

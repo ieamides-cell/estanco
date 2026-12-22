@@ -1,8 +1,10 @@
 import { crearLlave, abrirLlave, cambiarLlave, cerrarCaja, abrirCaja, azar, b64 } from './cofre.js';
 import { aCentimos, euros, corta, larga, dia, sumarDias } from './dinero.js';
 import { calcular, juntar } from './saca.js';
-import { vivos, aMano, dato } from './mano.js';
-import { el, pintarMano, abrirLoQueFalta, olvidarMano } from './apuntar.js';
+import { vivos, aMano, dato, previsto } from './mano.js';
+import { el, pintarMano, abrirLoQueFalta, olvidarMano, contador } from './apuntar.js';
+import { pintarMirar, olvidarMirar, diceDiferencia } from './mirar.js';
+import { diferencias } from './camino.js';
 import { leerArchivos, faltan, aLocal } from './archivos.js';
 import { juntarTodo, actualDe } from './actuales.js';
 import { mirarCarpeta, pintarCarpeta, prepararCarpeta, olvidarCarpeta } from './carpeta.js';
@@ -176,6 +178,7 @@ async function pintar(estado) {
   $('cinta').textContent = !d ? 'PRUEBA' : deVerdad() ? 'PRUEBA · Tus datos. Mandan los Excel' : 'PRUEBA · Datos inventados';
   pintarTickets({ quien: mia.quien, vivas: () => (maestra ? [{ familia: llave.familia, maestra }, ...familia.antes] : []), recordar: async (q) => { if (mia && mia.quien !== q) { mia.quien = q; await guardarMia(); } } });
   if (!d) { // Aparato recién conectado: sin datos no se enseña ninguna cifra
+    pintarMirar(null);
     for (const i of ['titulo', 'sin', 'fecha']) $(i).textContent = ''; for (const i of ['lineas', 'segun', 'avisos']) $(i).replaceChildren(); $('avisos').hidden = true;
     $('cifra').textContent = 'Aún no han llegado los datos'; $('cifra2').textContent = puerta.hayAlmacen ? 'Saldrán cuando este aparato se ponga al día con los demás' : 'Este aparato no está conectado con los demás'; return;
   }
@@ -204,6 +207,7 @@ async function pintar(estado) {
     if (g !== 'aparte') h.append(el('span', '', ls.some((l) => l.normal == null) ? 'incompleto' : dos({ normal: r.total(g, 'normal'), poco: r.total(g, 'poco') })));
     caja.append(h, ...ls.map((l) => fila(l, abiertas.has(l.texto))));
   }
+  pintarMirar({ d, r, apuntes: apuntes(), preve: (m, f) => (deVerdad() ? previsto(vivos(manuales()), m, f) : null) });
   $('ponerFalta').hidden = !(falta && deVerdad());
   if (deVerdad()) pintarMano({ v: vivos(manuales()), d, r, lecturas: lecturas(), hoy: dia(d.ahora), ahora: d.ahora, quien: mia.quien, guardar: guardarMano, nuevoId });
   ponerTurnos(d); ponerFaltan();
@@ -296,7 +300,7 @@ async function entrar(estado) {
 
 function bloquear() {
   soltar?.(); soltar = null; puerta.cerrar(); olvidarConexion(); $('conectarAbrir').hidden = true; olvidarAparatos(); olvidarRespaldo(); olvidarTickets(); olvidarCarpeta(); aviso('recuperado', '', true); $('formCambiada').hidden = true; $('formCambiada').reset(); aviso('avisoCambiada'); familia = null; cambios = []; viejas = [];
-  cierre = null; maestra = null; mia = null; otras = new Map(); olvidarMano(); $('cajaMotivo').replaceChildren(); $('cajaMotivo').hidden = true;
+  cierre = null; maestra = null; mia = null; otras = new Map(); olvidarMano(); olvidarMirar(); contar.vaciar(); $('cajaMotivo').replaceChildren(); $('cajaMotivo').hidden = true;
   for (const i of ['lineas', 'segun', 'leidos', 'faltanCuenta', 'faltanResto', 'faltanTitulo']) $(i).replaceChildren();
   for (const d of document.querySelectorAll('#principal details')) d.open = false;
   $('vistos').hidden = true;
@@ -450,6 +454,7 @@ function preguntarCual(ya, importe, quien) {
   return null;
 }
 
+const contar = contador($('importe')); $('importe').closest('.dos').after(contar);
 $('formApunte').addEventListener('submit', (ev) => {
   ev.preventDefault();
   ocupado(ev.target, async () => {
@@ -465,8 +470,9 @@ $('formApunte').addEventListener('submit', (ev) => {
     mia.apuntes.push({ id: nuevoId(), dia: f, turno, importe, quien, motivo: otra ? vale : '', creado: new Date().toISOString(),
       ...(vale === 'antes' ? { corrige: [], vale: false } : { corrige: otra ? ya.apuntes.map((a) => a.id) : [] }) });
     await guardarMia();
-    $('importe').value = ''; $('cajaMotivo').replaceChildren(); $('cajaMotivo').hidden = true;
-    aviso('avisoApunte', 'Guardado en este aparato', true);
+    $('importe').value = ''; contar.vaciar(); $('cajaMotivo').replaceChildren(); $('cajaMotivo').hidden = true;
+    // Se dice ahora, y no antes de contar, para que nadie cuente sabiendo lo que tiene que salir.
+    aviso('avisoApunte', ['Guardado en este aparato', diceDiferencia(diferencias(datos(), apuntes()).find((x) => x.dia === f && (x.turno === turno || x.turno === 'todo el día')))].filter(Boolean).join('. '), true);
     await pintar(); ponerAlDia();
   });
 });

@@ -47,17 +47,19 @@ export const comoSaca = (s) => ({ pago: s.pago, oficial: s.total == null ? null 
   lineas: [{ texto: 'Pedido a Logista', importe: s.pedido, estado: s.pedido == null ? '' : { factura: 'factura de Logista', pedido: 'pedido, sin factura todavía', ojo: 'a ojo' }[s.origen] }, { texto: 'Recargas cobradas para Logista', importe: s.recargas, estado: s.recargas == null ? '' : 'estimada' }] });
 
 // Lo que se espera vender de `desde` al día antes de pagar. `motor(de, f)`: la previsión del Excel para ese día, que va primero (R6).
-export function prever(v, { saca, desde, hoy, recogidas, cerrados, motor = () => null, motorDe }) {
+export function prever(v, { saca, desde, hoy, recogidas, cerrados, motor = () => null, motorDe, maquinas: todas = [] }) {
   if (!saca) return undefined;
   const hasta = saca.pago < hoy ? hoy : saca.pago, dias = [];
   for (let f = desde; f < hasta && dias.length < 90; f = sumarDias(f, 1)) dias.push(f);
   const de = (q) => dias.map((f) => motor(q, f) ?? previsto(v, q, f, cerrados)).filter(Boolean);
   const puestas = [...v.values()].filter((x) => /^(prev|semana)\|/.test(x.clave)).flatMap((x) => x.distintos.map((m) => m.creado)).sort();
   const tienda = de('tienda'), maquinas = recogidas.flatMap((r) => de(r.maquina).filter((p) => !p.cerrado).map((p) => ({ ...p, maquina: r.maquina })));
+  // Las máquinas sin día de recogida no cuentan (S3). Su previsión sirve para probar qué pasaría si se recogieran.
+  const otras = todas.filter((m) => !recogidas.some((r) => r.maquina === m)).flatMap((m) => de(m).filter((p) => !p.cerrado).map((p) => ({ ...p, maquina: m })));
   // De dónde sale: del motor, puesta por una persona, la media de los datos propios o parte y parte.
   const usadas = [...tienda.filter((p) => !p.cerrado), ...maquinas], son = (o) => usadas.filter((p) => p.origen === o).length, medias = son('media'), motores = son('motor');
   const origen = motores ? (motores === usadas.length ? 'motor' : 'parte del motor y parte de aquí') : !medias ? 'puesta a mano' : medias === usadas.length ? 'media' : 'parte a mano y parte media, no motor';
-  if (puestas.length || motores) return { origen, hecha: motores ? motorDe : puestas.at(-1).slice(0, 10), semanaDe: [...v.values()].filter((x) => x.clave.startsWith('semana|')).map((x) => x.distintos.at(-1).creado.slice(0, 10)).sort()[0], tienda, maquinas };
+  if (puestas.length || motores) return { origen, hecha: motores ? motorDe : puestas.at(-1).slice(0, 10), semanaDe: [...v.values()].filter((x) => x.clave.startsWith('semana|')).map((x) => x.distintos.at(-1).creado.slice(0, 10)).sort()[0], tienda, maquinas, ...(otras.length ? { otras } : {}) };
   return tienda.some((p) => p.cerrado) ? { origen: 'puesta a mano', hecha: hoy, tienda, maquinas: [] } : undefined;
 }
 

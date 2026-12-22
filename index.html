@@ -83,6 +83,22 @@
     <p id="avisoCambiada" class="aviso" role="status"></p>
   </form>
   <ul id="avisos" hidden></ul>
+  <section class="hoja" id="camino" hidden>
+    <details>
+      <summary>El dinero, día a día<small id="resumenCamino"></small></summary>
+      <p id="notaCamino" class="nota">Lo que habrá al acabar cada día, con el efectivo y el banco juntos y sin el cambio que no se toca. Lo de las máquinas cuenta el día que se recoge. Toca un día para ver qué entra y qué sale.</p>
+      <div id="filasCamino"></div>
+    </details>
+  </section>
+  <section class="hoja" id="ensayo" hidden>
+    <details>
+      <summary>¿Y si…?<small id="resumenEnsayo"></small></summary>
+      <form id="formEnsayo" class="dentro" novalidate>
+        <div id="saleEnsayo" role="status"></div>
+        <div id="camposEnsayo"></div>
+      </form>
+    </details>
+  </section>
   <form id="formApunte" data-aviso="avisoApunte" hidden>
     <details>
       <summary>Apuntar la caja de un turno</summary>
@@ -98,6 +114,13 @@
       <p id="avisoApunte" class="aviso" role="status"></p>
     </details>
   </form>
+  <section class="hoja" id="difs" hidden>
+    <details>
+      <summary>Diferencias de caja<small id="resumenDifs"></small></summary>
+      <p class="nota">Lo contado menos lo que dice el cierre de Strator, turno a turno. Es solo para mirarlo: la cuenta de la saca usa lo contado.</p>
+      <div id="filasDifs"></div>
+    </details>
+  </section>
   <section class="hoja" id="tickets">
     <details>
       <summary>Subir un ticket<small id="resumenTickets" class="duda"></small></summary>

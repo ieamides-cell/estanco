@@ -45,7 +45,7 @@ summary { cursor: pointer; }
 #lineas summary > div > div::after { content: ' ▸'; color: var(--gris); }
 #lineas details[open] > summary > div > div::after { content: ' ▾'; }
 #lineas details > div { margin-left: 16px; font-size: 15px; }
-#formApunte summary, #tickets summary, #entrada summary, #detalleMano > summary, #aparatos summary, #respaldo summary, #conexion summary, #actuales summary { padding: 12px 0 4px; min-height: 44px; font-weight: 600; color: var(--violeta); }
+#formApunte summary, #tickets summary, #entrada summary, #detalleMano > summary, #aparatos summary, #respaldo summary, #conexion summary, #actuales summary, #camino > details > summary, #ensayo summary, #difs summary, .contador summary { padding: 12px 0 4px; min-height: 44px; font-weight: 600; color: var(--violeta); }
 @media (max-width: 360px) { .linea { font-size: 15px; } #cifra { font-size: 29px; } }
 .zona { margin: 8px 0; padding: 18px 12px; border: 2px dashed var(--borde); border-radius: 14px; text-align: center; color: var(--tinta); cursor: pointer; }
 .zona.encima { border-color: var(--violeta); background: var(--claro); }
@@ -59,7 +59,7 @@ summary { cursor: pointer; }
 #entrada li.error b { color: var(--rojo); }
 #entrada li.repetido, #entrada li.viejo, #entrada li.aparte, #entrada li.desconocido { color: var(--gris); }
 #entrada li small { display: block; color: var(--gris); font-size: 13px; }
-#resumenMano, #resumenTickets, #resumenAparatos, #resumenCopia, #resumenConexion, #resumenActuales { display: block; font-weight: 400; font-size: 14px; }
+#resumenMano, #resumenTickets, #resumenAparatos, #resumenCopia, #resumenConexion, #resumenActuales, #resumenCamino, #resumenEnsayo, #resumenDifs { display: block; font-weight: 400; font-size: 14px; }
 #filasMano { border-top: 1px solid var(--raya); margin-top: 8px; }
 .fila > summary { list-style: none; align-items: baseline; }
 .fila > summary::-webkit-details-marker { display: none; }
@@ -67,7 +67,7 @@ summary { cursor: pointer; }
 .fila[open] > summary > span:first-child::after { content: ' ▾'; }
 .fila > summary > span:last-child { text-align: right; font-size: 15px; }
 .cuerpo { padding: 4px 0 16px; }
-form.dentro { border: 0; border-radius: 0; padding: 0; margin: 0; background: none; }
+form.dentro { border: 0; box-shadow: none; border-radius: 0; padding: 0; margin: 0; background: none; }
 .dentro .nota, .cuerpo > .nota { margin: 4px 0 0; font-size: 14px; }
 .si, .opcion { display: flex; align-items: center; gap: 10px; min-height: 44px; }
 .si input, .opcion input { width: 22px; height: 22px; min-height: 0; flex: none; margin: 0; accent-color: var(--violeta); }
@@ -90,6 +90,18 @@ input:disabled { background: var(--fondo); color: var(--gris); }
 .cuerpo .linea { align-items: center; }
 .cual { margin-top: 12px; }
 .cual legend { font-weight: 600; }
+#resumenCamino, #resumenEnsayo, #resumenDifs { color: var(--gris); }
+.cuanto { text-align: right; font-variant-numeric: tabular-nums; }
+#filasCamino summary { list-style: none; }
+#filasCamino summary::-webkit-details-marker { display: none; }
+#filasCamino summary .linea > div:first-child > div::after { content: ' ▸'; color: var(--gris); }
+#filasCamino details[open] > summary .linea > div:first-child > div::after { content: ' ▾'; }
+#filasCamino details > .linea { margin-left: 16px; font-size: 15px; }
+#filasCamino .aviso { margin: 0; padding: 6px 0; border-bottom: 1px solid var(--raya); }
+#saleEnsayo { position: sticky; top: 0; z-index: 1; padding: 4px 0 10px; background: var(--hoja); border-bottom: 2px solid var(--violeta); }
+#saleEnsayo .nota, #saleEnsayo .aviso { margin: 6px 0 0; }
+.piezas { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 12px; }
+.contador .nota { margin: 8px 0 0; font-weight: 600; color: var(--tinta); }
 #ponerFalta { margin-bottom: 10px; }
 #recuperado:empty { display: none; }
 #diceCopia, #diceConexion { margin: 6px 0 0; }

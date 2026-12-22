@@ -11,8 +11,33 @@ const hora = (t) => `${corta(t)} a las ${t.slice(11, 16)}`;
 let ctx = null, n = 0;
 const montadas = new Map(); // id de la fila -> { caja, texto, montar }
 
+// ---- Contar billetes y monedas: se pone cuántos hay de cada uno y la suma va sola a la casilla del importe.
+const PIEZAS = [50000, 20000, 10000, 5000, 2000, 1000, 500, 200, 100, 50, 20, 10, 5, 2, 1];
+export function contador(casilla) {
+  const d = el('details', 'contador'), rejilla = el('div', 'piezas'), total = el('p', 'nota'), hay = []; let puesto = null;
+  const sumar = () => {
+    const mal = hay.find((x) => !/^\d{0,5}$/.test(x.i.value.trim()));
+    if (mal) { total.textContent = `No entiendo «${mal.i.value.trim()}» en los de ${nombre(mal.c)}. Pon solo cuántos hay`; casilla.value = ''; puesto = null; return; }
+    const alguno = hay.some((x) => x.i.value.trim()), s = hay.reduce((a, x) => a + x.c * Number(x.i.value.trim() || 0), 0);
+    total.textContent = alguno ? `Suman ${euros(s)}` : ''; casilla.value = puesto = alguno ? cifra(s) : '';
+  };
+  const nombre = (c) => (c < 100 ? `${c} cént.` : `${c / 100} €`);
+  d.append(el('summary', '', 'Contar billetes y monedas'), rejilla, total); total.setAttribute('role', 'status');
+  for (const c of PIEZAS) {
+    const caja = el('div'), id = `m${n += 1}`, l = el('label', '', nombre(c)), i = el('input'); l.htmlFor = id; i.id = id; i.inputMode = 'numeric'; i.autocomplete = 'off'; i.placeholder = '0';
+    i.addEventListener('input', sumar);
+    // La tecla de aceptar del móvil pasa a la siguiente casilla: no guarda a medio contar.
+    i.addEventListener('keydown', (ev) => { if (ev.key !== 'Enter') return; ev.preventDefault(); (hay[hay.findIndex((x) => x.i === i) + 1]?.i ?? casilla).focus(); });
+    caja.append(l, i); rejilla.append(caja); hay.push({ c, i });
+  }
+  // Si después se escribe otro importe a mano, manda ese y lo contado se quita.
+  d.vaciar = () => { for (const x of hay) x.i.value = ''; total.textContent = ''; puesto = null; };
+  casilla.addEventListener('input', () => { if (puesto !== null && casilla.value !== puesto) d.vaciar(); });
+  return d;
+}
+
 // ---- Piezas de formulario
-function campo(c) {
+export function campo(c) {
   const caja = el('div', c.tipo === 'si' ? 'si' : ''), id = `m${n += 1}`, l = el('label', '', c.texto); l.htmlFor = id;
   const i = el(c.tipo === 'uno' ? 'select' : 'input'); i.id = id; i.autocomplete = 'off';
   if (c.tipo === 'uno') for (const [v, t] of c.ops) { const o = el('option', '', t); o.value = v; i.append(o); }
@@ -20,6 +45,7 @@ function campo(c) {
   if (c.tipo !== 'si') i.value = c.tipo === 'euros' ? cifra(c.valor) : c.valor ?? '';
   if (c.sombra) i.placeholder = c.sombra;
   if (c.tipo === 'si') caja.append(i, l); else caja.append(l, i);
+  if (c.contar) caja.append(contador(i));
   if (c.nota) caja.append(el('p', 'nota', c.nota));
   return { caja, entrada: i, lee: () => (c.tipo === 'si' ? i.checked : c.tipo === 'euros' ? (i.value.trim() ? aCentimos(i.value) ?? NaN : null) : c.tipo === 'clave' ? i.value : i.value.trim()) };
 }
@@ -105,7 +131,7 @@ function recuento(cont) {
       const f = formulario({
         cuando: { texto: '¿Cuándo se ha contado?', tipo: 'momento', valor: cuando },
         cajas: { texto: '¿Qué cajas están dentro de lo contado?', tipo: 'uno', ops: ops(cuando), valor: estaba(v), nota: viejo },
-        ...Object.fromEntries(Object.entries(SITIOS).map(([k, texto]) => [k, { texto, tipo: 'euros', valor: v.sitios?.[k], nota: NOTA[k] }])),
+        ...Object.fromEntries(Object.entries(SITIOS).map(([k, texto]) => [k, { texto, tipo: 'euros', valor: v.sitios?.[k], nota: NOTA[k], contar: true }])),
         vendido: { texto: 'Efectivo que marcaba Strator en ese momento', tipo: 'euros', valor: v.vendido, si: (x) => x.cajas.startsWith('a'), nota: 'Hace falta para no contar dos veces lo vendido antes del recuento.' },
         ...Object.fromEntries(maquinas.map((m) => [`de ${m}`, { texto: `Lo último recogido de ${m}, ¿está dentro?`, tipo: 'uno', ops: LO_DE, valor: v.maquinas?.[m] ?? '' }])),
       }, (x) => {
