@@ -135,4 +135,6 @@ const ensayo = {
   llevar: (caja) => ensayo.subir(`caja_${caja.aparato}.json`, caja),
   dejarCopia: (caja, yo) => ensayo.subir(`copia_${caja.aparato}.${yo}.json`, caja),
 };
-export const { traer, llevar, dejarCopia } = conGoogle ? drive : ensayo;
+export const { traer, llevar, dejarCopia, numeroDeTicket, subirTicket } = conGoogle ? drive : ensayo;
+// Los tickets solo suben a Drive: el almacén de ensayo no los guarda.
+export const subeTickets = () => conGoogle && hayAlmacen && !!tengo?.refresco && !caido && !malo;

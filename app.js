@@ -11,6 +11,7 @@ import { parientes, probar, abrirConNueva, yaNoVale, recerrar } from './mudanza.
 import { hacerCopia, leerCopia, abrirCopia, llavesDe, fecha } from './copia.js';
 import { pintarRespaldo, olvidarRespaldo, resumen } from './respaldo.js';
 import { pintarEntrada, pintarConexion, llegar, decirConexion, olvidarConexion } from './conexion.js';
+import { pintarTickets, subirTickets, olvidarTickets } from './foto.js';
 import { pintarAparatos, olvidarAparatos, avisarAparatos, yaSubido, nombreDe, momento } from './aparatos.js';
 
 const $ = (id) => document.getElementById(id);
@@ -75,7 +76,7 @@ async function alDia() {
     if (maestra !== m || r.cambios) return false;
     const hora = new Date();
     await almacen.guardarAjuste('alDia', hora.toISOString());
-    pintar(r.sinAbrir ? `Al día, pero ${r.sinAbrir === 1 ? 'un aparato no se puede leer: tiene' : `${r.sinAbrir} aparatos no se pueden leer: tienen`} otra contraseña o su caja está dañada` : null); yaSubido();
+    pintar(r.sinAbrir ? `Al día, pero ${r.sinAbrir === 1 ? 'un aparato no se puede leer: tiene' : `${r.sinAbrir} aparatos no se pueden leer: tienen`} otra contraseña o su caja está dañada` : null); yaSubido(); subirTickets();
     return true;
   } catch (e) { pintar(e.dicho ? e.message : 'Sin conexión. Se ve lo último guardado en este aparato'); return false; }
 }
@@ -171,6 +172,7 @@ async function pintar(estado) {
   aviso('estado', estado ?? (!puerta.hayAlmacen ? 'Guardado solo en este aparato' : cuando ? `Al día a las ${new Date(cuando).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}` : 'Sin poner al día todavía'));
   $('formApunte').hidden = $('entrada').hidden = !d; $('mano').hidden = !deVerdad();
   $('cinta').textContent = !d ? 'PRUEBA' : deVerdad() ? 'PRUEBA · Tus datos. Mandan los Excel' : 'PRUEBA · Datos inventados';
+  pintarTickets({ quien: mia.quien, vivas: () => (maestra ? [{ familia: llave.familia, maestra }, ...familia.antes] : []), recordar: async (q) => { if (mia && mia.quien !== q) { mia.quien = q; await guardarMia(); } } });
   if (!d) { // Aparato recién conectado: sin datos no se enseña ninguna cifra
     for (const i of ['titulo', 'sin', 'fecha']) $(i).textContent = ''; for (const i of ['lineas', 'segun', 'avisos']) $(i).replaceChildren(); $('avisos').hidden = true;
     $('cifra').textContent = 'Aún no han llegado los datos'; $('cifra2').textContent = puerta.hayAlmacen ? 'Saldrán cuando este aparato se ponga al día con los demás' : 'Este aparato no está conectado con los demás'; return;
@@ -277,7 +279,7 @@ async function entrar(estado) {
 }
 
 function bloquear() {
-  soltar?.(); soltar = null; puerta.cerrar(); olvidarConexion(); $('conectarAbrir').hidden = true; olvidarAparatos(); olvidarRespaldo(); aviso('recuperado', '', true); $('formCambiada').hidden = true; $('formCambiada').reset(); aviso('avisoCambiada'); familia = null; cambios = []; viejas = [];
+  soltar?.(); soltar = null; puerta.cerrar(); olvidarConexion(); $('conectarAbrir').hidden = true; olvidarAparatos(); olvidarRespaldo(); olvidarTickets(); aviso('recuperado', '', true); $('formCambiada').hidden = true; $('formCambiada').reset(); aviso('avisoCambiada'); familia = null; cambios = []; viejas = [];
   cierre = null; maestra = null; mia = null; otras = new Map(); olvidarMano(); $('cajaMotivo').replaceChildren(); $('cajaMotivo').hidden = true;
   for (const i of ['lineas', 'segun', 'leidos', 'faltanCuenta', 'faltanResto', 'faltanTitulo']) $(i).replaceChildren();
   for (const d of document.querySelectorAll('#principal details')) d.open = false;

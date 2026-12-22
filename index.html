@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://www.googleapis.com https://oauth2.googleapis.com; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
-<meta name="theme-color" content="#14532d">
+<meta name="theme-color" content="#2a1a8a">
 <title>Estanco</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icono-192.png">
@@ -97,6 +97,29 @@
       <p id="avisoApunte" class="aviso" role="status"></p>
     </details>
   </form>
+  <section class="hoja" id="tickets">
+    <details>
+      <summary>Subir un ticket<small id="resumenTickets" class="duda"></small></summary>
+      <div class="dos" id="cogerTicket">
+        <button id="hacerFoto" type="button">Hacer foto</button>
+        <button id="elegirFoto" type="button" class="suave">Elegir foto o PDF</button>
+      </div>
+      <input id="camara" type="file" accept="image/*" capture="environment" hidden>
+      <input id="galeria" type="file" accept="image/*,application/pdf" multiple hidden>
+      <form id="formTicket" class="dentro" hidden>
+        <canvas id="fotoTicket" role="img" aria-label="Foto del ticket"></canvas>
+        <p id="miraTicket" class="nota"></p>
+        <label for="queTicket">Qué es (si quieres)</label>
+        <input id="queTicket" autocomplete="off" maxlength="60" placeholder="Bolsas, 23,45">
+        <label for="quienTicket">Quién lo sube</label>
+        <input id="quienTicket" autocomplete="off" maxlength="40">
+        <button type="submit">Subir a Drive</button>
+        <button id="quitarTicket" type="button" class="suave">Quitar esta foto</button>
+      </form>
+      <p id="avisoTicket" class="aviso" role="status"></p>
+      <p id="diceTickets" class="nota"></p>
+    </details>
+  </section>
   <section class="hoja" id="mano" hidden>
     <details id="detalleMano">
       <summary>Poner datos a mano<small id="resumenMano" class="duda"></small></summary>
@@ -148,7 +171,7 @@
         <button id="copiarEnlace" type="button" class="suave">Copiar el enlace</button>
         <p id="avisoCodigo" class="aviso" role="status"></p>
       </div>
-      <p class="nota">En Google solo se guardan cajas cerradas con la contraseña. La aplicación no puede ver nada más de esa cuenta.</p>
+      <p class="nota">En Google se guardan las cajas, cerradas con la contraseña, y los tickets, a la vista. La aplicación no puede ver nada más de esa cuenta.</p>
       <button id="desconectar" type="button" class="suave">Desconectar este aparato</button>
       <p id="avisoConexion" class="aviso" role="status"></p>
     </details>

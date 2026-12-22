@@ -1,8 +1,8 @@
 // Las cajas cerradas en Google Drive. Sin pantalla. Con este permiso solo se ven los archivos que ha creado la aplicación.
 const API = 'https://www.googleapis.com/drive/v3/files', SUBIR = 'https://www.googleapis.com/upload/drive/v3/files', QUIEN = 'https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)';
-const CARPETA = 'ESTANCO CAJAS (no tocar)', DE_CARPETA = 'application/vnd.google-apps.folder', NOMBRE = /^(caja_[\w-]{8,40}|copia_[\w-]{8,40}\.[\w-]{8,40})\.json$/;
+const CARPETA = 'ESTANCO CAJAS (no tocar)', TICKETS = 'TICKETS DEL ESTANCO', DE_CARPETA = 'application/vnd.google-apps.folder', NOMBRE = /^(caja_[\w-]{8,40}|copia_[\w-]{8,40}\.[\w-]{8,40})\.json$/;
 const RECIEN = 300000; // lo recién creado puede tardar en salir en la lista de Google
-const huella = async (t) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))].map((x) => x.toString(16).padStart(2, '0')).join('');
+const huella = async (t) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', typeof t === 'string' ? new TextEncoder().encode(t) : t))].map((x) => x.toString(16).padStart(2, '0')).join('');
 const dicho = (que) => Object.assign(new Error(que), { dicho: true });
 
 // acceso(otro): da el permiso corto; con `otro`, uno nuevo. conocidas(): las cajas que ya hay en el aparato, para no bajarlas otra vez.
@@ -30,9 +30,9 @@ export function abrirDrive({ acceso, conocidas, pausa = 1000 }) {
     } while (pagina);
     return todos;
   }
-  async function carpeta() {
-    const [ya] = await lista(`name = '${CARPETA}' and mimeType = '${DE_CARPETA}' and trashed = false`);
-    return (ya ?? await (await pide(`${API}?fields=id`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: CARPETA, mimeType: DE_CARPETA }) })).json()).id;
+  async function carpeta(nombre = CARPETA) {
+    const [ya] = await lista(`name = '${nombre}' and mimeType = '${DE_CARPETA}' and trashed = false`);
+    return (ya ?? await (await pide(`${API}?fields=id`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: nombre, mimeType: DE_CARPETA }) })).json()).id;
   }
   async function mira() {
     const todos = (await lista("mimeType = 'application/json' and trashed = false")).filter((f) => NOMBRE.test(f.name));
@@ -64,6 +64,19 @@ export function abrirDrive({ acceso, conocidas, pausa = 1000 }) {
     const f = await r.json(); if (f.sha256Checksum && f.sha256Checksum !== h) throw new Error('Drive: ha llegado cambiada');
     f.name = nombre; f.sha256Checksum = h; vistos.set(nombre, f); if (!ya) recientes.set(nombre, { f, cuando: Date.now() });
   }
-  return { traer, llevar: (caja) => poner(`caja_${caja.aparato}.json`, caja), dejarCopia: (caja, yo) => poner(`copia_${caja.aparato}.${yo}.json`, caja),
+  // Un ticket va a la vista, en su carpeta. El número se pide antes de subirlo: con el mismo número, Google no lo crea dos veces.
+  const numeroDeTicket = async () => (await (await pide(`${API}/generateIds?count=1&space=drive`)).json()).ids[0];
+  async function subirTicket({ id, nombre, tipo, bytes }) {
+    const h = await huella(bytes);
+    const yaEsta = async () => { const f = await (await pide(`${API}/${id}?fields=id,sha256Checksum`)).json(); if (f.sha256Checksum !== h) throw new Error('Drive: el ticket ha llegado cambiado'); };
+    let sitio;
+    try { sitio = await pide(`${SUBIR}?uploadType=resumable&fields=id,sha256Checksum`, { method: 'POST', headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': tipo }, body: JSON.stringify({ id, name: nombre, mimeType: tipo, parents: [await carpeta(TICKETS)] }) }); } catch (e) { if (e.estado === 409) return yaEsta(); throw e; }
+    const r = await fetch(sitio.headers.get('Location'), { method: 'PUT', body: bytes, headers: { 'Content-Type': tipo }, signal: AbortSignal.timeout(180000) });
+    if (r.status === 409) return yaEsta();
+    if (!r.ok) throw new Error(`Drive: no se ha subido el ticket ${r.status}`);
+    const f = await r.json(); if (f.sha256Checksum && f.sha256Checksum !== h) throw new Error('Drive: el ticket ha llegado cambiado');
+    return undefined;
+  }
+  return { numeroDeTicket, subirTicket, traer, llevar: (caja) => poner(`caja_${caja.aparato}.json`, caja), dejarCopia: (caja, yo) => poner(`copia_${caja.aparato}.${yo}.json`, caja),
     cuenta: async () => (await (await pide(QUIEN)).json()).user?.emailAddress ?? '' };
 }
