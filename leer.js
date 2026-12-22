@@ -32,12 +32,22 @@ function indiceZip(bytes) {
 
 const columna = (ref) => [...ref.match(/^[A-Z]+/)[0]].reduce((n, l) => n * 26 + l.charCodeAt(0) - 64, 0) - 1;
 
+// Sin tildes ni mayúsculas ni espacios de más: para comparar nombres escritos por personas.
+export const plano = (t) => String(t ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
+
+// `cual`: el número de la hoja o su nombre. null si no está.
 export async function excel(bytes, cual = 0) {
   const { piezas, sacar } = indiceZip(bytes);
-  const primera = [...piezas.keys()].filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/.test(n)).sort((a, b) => a.length - b.length || a.localeCompare(b))[cual];
-  if (!primera) return null;
   const xml = async (n) => new DOMParser().parseFromString(await sacar(piezas.get(n)), 'application/xml');
   const todos = (x, n) => [...x.getElementsByTagNameNS('*', n)], junto = (x) => todos(x, 't').map((t) => t.textContent).join('');
+  // El número del archivo no dice qué hoja es: el nombre está en el índice del libro.
+  const porNombre = async () => {
+    const id = [...(todos(await xml('xl/workbook.xml'), 'sheet').find((h) => plano(h.getAttribute('name')) === plano(cual))?.attributes ?? [])].find((a) => a.localName === 'id')?.value;
+    const va = id && todos(await xml('xl/_rels/workbook.xml.rels'), 'Relationship').find((r) => r.getAttribute('Id') === id)?.getAttribute('Target');
+    return va && (va.startsWith('/') ? va.slice(1) : `xl/${va}`);
+  };
+  const primera = typeof cual === 'string' ? await porNombre() : [...piezas.keys()].filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/.test(n)).sort((a, b) => a.length - b.length || a.localeCompare(b))[cual];
+  if (!piezas.has(primera)) return null;
   const comunes = piezas.has('xl/sharedStrings.xml') ? todos(await xml('xl/sharedStrings.xml'), 'si').map(junto) : [];
   const filas = todos(await xml(primera), 'row').map((f) => {
     const fila = [];

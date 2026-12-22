@@ -5,6 +5,7 @@ import * as puerta from './puerta.js';
 import { guarda, saca, azar } from './cofre.js';
 import { url64 } from './pase.js';
 import { aLocal } from './archivos.js';
+import { euros } from './dinero.js';
 
 const PDF = 'application/pdf', LADO = 2600, CALIDAD = 0.82, TOPE = 6e6;
 const dicho = (que) => Object.assign(new Error(que), { dicho: true });
@@ -27,15 +28,15 @@ export async function preparar(archivo) {
 
 const limpio = (t) => t.normalize('NFC').replace(/[\\/:*?"<>|_\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60).trim();
 // Empieza por la fecha y la hora: en la carpeta salen en orden.
-export function nombrar({ cuando, quien, que, tipo }) {
+export function nombrar({ cuando, quien, que, tipo, importe = null, con = '' }) {
   const [d, h] = aLocal(cuando).split('T'), s = String(cuando.getSeconds()).padStart(2, '0');
-  return `${[d, h.replace(':', '') + s, limpio(quien), limpio(que)].filter(Boolean).join('_')}.${tipo === PDF ? 'pdf' : 'jpg'}`;
+  return `${[d, h.replace(':', '') + s, limpio(quien), limpio(que), importe == null ? '' : euros(importe), limpio(con)].filter(Boolean).join('_')}.${tipo === PDF ? 'pdf' : 'jpg'}`;
 }
 
 const para = (id, que) => `ticket|1|${id}|${que}`;
 // `con`: { familia, maestra } de la contraseña puesta. Devuelve el nombre que tendrá en Drive.
-export async function dejar(con, { cuando = new Date(), quien, que = '', tipo, bytes }) {
-  const id = url64(azar(9)), nombre = nombrar({ cuando, quien, que, tipo });
+export async function dejar(con, { cuando = new Date(), quien, que = '', tipo, bytes, importe, pagadoCon }) {
+  const id = url64(azar(9)), nombre = nombrar({ cuando, quien, que, tipo, importe, con: pagadoCon });
   await almacen.guardarTicket({ id, familia: con.familia, ficha: await guarda(con.maestra, new TextEncoder().encode(JSON.stringify({ nombre, tipo })), para(id, 'ficha')), foto: await guarda(con.maestra, bytes, para(id, 'foto')) });
   return nombre;
 }

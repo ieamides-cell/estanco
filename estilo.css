@@ -45,7 +45,7 @@ summary { cursor: pointer; }
 #lineas summary > div > div::after { content: ' ▸'; color: var(--gris); }
 #lineas details[open] > summary > div > div::after { content: ' ▾'; }
 #lineas details > div { margin-left: 16px; font-size: 15px; }
-#formApunte summary, #tickets summary, #entrada summary, #detalleMano > summary, #aparatos summary, #respaldo summary, #conexion summary { padding: 12px 0 4px; min-height: 44px; font-weight: 600; color: var(--violeta); }
+#formApunte summary, #tickets summary, #entrada summary, #detalleMano > summary, #aparatos summary, #respaldo summary, #conexion summary, #actuales summary { padding: 12px 0 4px; min-height: 44px; font-weight: 600; color: var(--violeta); }
 @media (max-width: 360px) { .linea { font-size: 15px; } #cifra { font-size: 29px; } }
 .zona { margin: 8px 0; padding: 18px 12px; border: 2px dashed var(--borde); border-radius: 14px; text-align: center; color: var(--tinta); cursor: pointer; }
 .zona.encima { border-color: var(--violeta); background: var(--claro); }
@@ -59,7 +59,7 @@ summary { cursor: pointer; }
 #entrada li.error b { color: var(--rojo); }
 #entrada li.repetido, #entrada li.viejo, #entrada li.aparte, #entrada li.desconocido { color: var(--gris); }
 #entrada li small { display: block; color: var(--gris); font-size: 13px; }
-#resumenMano, #resumenTickets, #resumenAparatos, #resumenCopia, #resumenConexion { display: block; font-weight: 400; font-size: 14px; }
+#resumenMano, #resumenTickets, #resumenAparatos, #resumenCopia, #resumenConexion, #resumenActuales { display: block; font-weight: 400; font-size: 14px; }
 #filasMano { border-top: 1px solid var(--raya); margin-top: 8px; }
 .fila > summary { list-style: none; align-items: baseline; }
 .fila > summary::-webkit-details-marker { display: none; }

@@ -87,6 +87,7 @@ function deArchivos({ lecturas, ajustes, d }) {
   pon('Bizum e ingresos', 'Día:dia|Cuenta (4 últimas cifras)|Bizum recibidos:euros|Ingresado en cajero:euros|Ingresado en efectivo:euros', [...entro].sort().map(([c, x]) => [...c.split('|'), ...x]));
   pon('Recibos pendientes', 'Sacado el:momento|Día:dia|Importe:euros|Concepto|Estado|¿Vale?', son('pendientes').flatMap((l) => l.datos.recibos.map((r) => [l.cuando, r.dia, r.importe, r.texto, r.estado, vale(l)])));
   pon('Ventas por producto', 'Desde:dia|Hasta:dia|Total:euros|¿Vale?', son('productos').map((l) => [l.datos.desde, l.datos.hasta, l.datos.total, vale(l)]));
+  pon('Números de los Excel', 'Actual desde:dia|Libro|Clave|Concepto|Día:dia|Hora|Importe:euros|Cómo se sabe|Dónde|Caso|Estado|Código|¿Vale?', son('actuales').flatMap((l) => l.datos.filas.map((f) => [l.datos.actual, f.libro, f.clave, f.texto, f.dia, f.hora, f.importe, f.sabe, f.donde, f.caso, f.estado, f.codigo, vale(l)])));
   const veces = (n, a, b) => `${n} ${n === 1 ? a : b}`;
   pon('Otros archivos', 'Qué es|Desde:dia|Hasta:dia|Dato|Importe:euros|Leído el:momento|¿Vale?', [
     ...son('caja0').map((l) => ['Caja 0, a cuenta de cliente', dia(l.datos.desde), null, null, l.datos.importe, local(l.leido), vale(l)]), ...son('perdidas').map((l) => ['Ventas perdidas de las máquinas', l.datos.desde, l.datos.hasta, veces(l.datos.veces, 'vez', 'veces'), null, local(l.leido), vale(l)]),

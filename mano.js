@@ -43,14 +43,31 @@ export function previsto(v, de, f, cerrados = []) {
   return s ? { dia: f, ...s, estado: 'semana normal' } : null;
 }
 
+export const comoSaca = (s) => ({ pago: s.pago, oficial: s.total == null ? null : { importe: s.total, estado: 'total de Logista' },
+  lineas: [{ texto: 'Pedido a Logista', importe: s.pedido, estado: s.pedido == null ? '' : { factura: 'factura de Logista', pedido: 'pedido, sin factura todavía', ojo: 'a ojo' }[s.origen] }, { texto: 'Recargas cobradas para Logista', importe: s.recargas, estado: s.recargas == null ? '' : 'estimada' }] });
+
+// Lo que se espera vender de `desde` al día antes de pagar. `motor(de, f)`: la previsión del Excel para ese día, que va primero (R6).
+export function prever(v, { saca, desde, hoy, recogidas, cerrados, motor = () => null, motorDe }) {
+  if (!saca) return undefined;
+  const hasta = saca.pago < hoy ? hoy : saca.pago, dias = [];
+  for (let f = desde; f < hasta && dias.length < 90; f = sumarDias(f, 1)) dias.push(f);
+  const de = (q) => dias.map((f) => motor(q, f) ?? previsto(v, q, f, cerrados)).filter(Boolean);
+  const puestas = [...v.values()].filter((x) => /^(prev|semana)\|/.test(x.clave)).flatMap((x) => x.distintos.map((m) => m.creado)).sort();
+  const tienda = de('tienda'), maquinas = recogidas.flatMap((r) => de(r.maquina).filter((p) => !p.cerrado).map((p) => ({ ...p, maquina: r.maquina })));
+  // De dónde sale: del motor, puesta por una persona, la media de los datos propios o parte y parte.
+  const usadas = [...tienda.filter((p) => !p.cerrado), ...maquinas], son = (o) => usadas.filter((p) => p.origen === o).length, medias = son('media'), motores = son('motor');
+  const origen = motores ? (motores === usadas.length ? 'motor' : 'parte del motor y parte de aquí') : !medias ? 'puesta a mano' : medias === usadas.length ? 'media' : 'parte a mano y parte media, no motor';
+  if (puestas.length || motores) return { origen, hecha: motores ? motorDe : puestas.at(-1).slice(0, 10), semanaDe: [...v.values()].filter((x) => x.clave.startsWith('semana|')).map((x) => x.distintos.at(-1).creado.slice(0, 10)).sort()[0], tienda, maquinas };
+  return tienda.some((p) => p.cerrado) ? { origen: 'puesta a mano', hecha: hoy, tienda, maquinas: [] } : undefined;
+}
+
 export function aMano(base, manuales, hoy) {
   const v = vivos(manuales), avisosMano = [];
   for (const x of v.values()) if (x.distintos.length > 1) avisosMano.push(`Hay dos datos distintos en ${nombreDe(x.clave)}: uno de ${x.distintos.map((m) => m.quien).join(' y otro de ')}. Vuelve a ponerlo para dejar uno`);
 
   // La saca que toca: la primera sin pagar.
   const sacas = lista(v, 'saca'), sin = sacas.filter((s) => !s.varios && !s.datos.pagada).map((s) => s.datos).sort((a, b) => a.pago.localeCompare(b.pago))[0];
-  const saca = sin && { pago: sin.pago, oficial: sin.total == null ? null : { importe: sin.total, estado: 'total de Logista' },
-    lineas: [{ texto: 'Pedido a Logista', importe: sin.pedido, estado: sin.pedido == null ? '' : { factura: 'factura de Logista', pedido: 'pedido, sin factura todavía', ojo: 'a ojo' }[sin.origen] }, { texto: 'Recargas cobradas para Logista', importe: sin.recargas, estado: sin.recargas == null ? '' : 'estimada' }] };
+  const saca = sin && comoSaca(sin);
   if (saca && saca.pago < hoy) avisosMano.push(`La saca era para el ${larga(saca.pago)}. Si ya está pagada, dilo en «La saca»`);
   const pagada = sacas.map((s) => s.datos.pagada).filter(Boolean).sort().at(-1);
 
@@ -78,20 +95,8 @@ export function aMano(base, manuales, hoy) {
   }
 
   const recogidas = lista(v, 'recoge').filter((r) => !r.varios).map((r) => ({ maquina: r.clave.split('|')[1], cuando: `${r.datos.dia}T23:59`, importe: null }));
-  let prevision;
-  if (saca) {
-    const hasta = saca.pago < hoy ? hoy : saca.pago, desde = recuentos[0]?.sinAyer ?? dia(recuentos[0]?.cuando ?? hoy), dias = [];
-    for (let f = desde; f < hasta && dias.length < 90; f = sumarDias(f, 1)) dias.push(f);
-    const de = (q) => dias.map((f) => previsto(v, q, f, base.ajustes.cerrado)).filter(Boolean);
-    const puestas = [...v.values()].filter((x) => /^(prev|semana)\|/.test(x.clave)).flatMap((x) => x.distintos.map((m) => m.creado)).sort();
-    const tienda = de('tienda'), maquinas = recogidas.flatMap((r) => de(r.maquina).filter((p) => !p.cerrado).map((p) => ({ maquina: r.maquina, ...p })));
-    // De dónde sale: puesta por una persona, la media de los datos propios o parte y parte.
-    const usadas = [...tienda.filter((p) => !p.cerrado), ...maquinas], medias = usadas.filter((p) => p.origen === 'media').length, origen = !medias ? 'puesta a mano' : medias === usadas.length ? 'media' : 'parte a mano y parte media, no motor';
-    if (puestas.length) prevision = { origen, hecha: puestas.at(-1).slice(0, 10), semanaDe: [...v.values()].filter((x) => x.clave.startsWith('semana|')).map((x) => x.distintos.at(-1).creado.slice(0, 10)).sort()[0],
-      tienda, maquinas };
-    else if (tienda.some((p) => p.cerrado)) prevision = { origen: 'puesta a mano', hecha: hoy, tienda, maquinas: [] };
-  }
+  const prevision = prever(v, { saca, desde: recuentos[0]?.sinAyer ?? dia(recuentos[0]?.cuando ?? hoy), hoy, recogidas, cerrados: base.ajustes.cerrado });
   const clases = {};
   for (const x of v.values()) if (/^(salida|concepto|entrada|ingreso)\|/.test(x.clave) && dato(v, x.clave)) clases[x.clave] = dato(v, x.clave).clase;
-  return { ...base, avisosMano, saca, pagada, recuento: contado, cambio, pagos, entradas, recogidas, prevision, clases };
+  return { ...base, avisosMano, saca, pagada, recuento: contado, recuentoDudoso: duda ? mismos[0].cuando : undefined, cambio, pagos, entradas, recogidas, prevision, clases };
 }

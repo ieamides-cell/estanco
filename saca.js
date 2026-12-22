@@ -38,6 +38,7 @@ export function calcular(d, apuntes = []) {
   const recuento = d.recuento ?? { cuando: (d.turnos ?? []).map((t) => t.dia).sort().at(-1) ?? dia(ahora), importe: null };
   const cierre = (f, t) => `${f}T${d.ajustes.turnos.find((x) => x.nombre === t).cierra}`;
   if (!d.saca) incompleta.push('Cuánto es la saca y qué día');
+  incompleta.push(...(d.dudas ?? []));
 
   // Qué hay que pagar a Logista (R4)
   const suma = saca.lineas.reduce((s, l) => (s === null || l.importe == null ? null : s + l.importe), 0);
@@ -53,16 +54,18 @@ export function calcular(d, apuntes = []) {
   }
 
   // Recuento (R1c): solo se suma lo posterior
-  if (recuento.importe == null) incompleta.push('Recuento');
-  pon('hay', d.recuento ? `Recuento del ${corta(recuento.cuando)}` : 'Recuento', recuento.importe, d.recuento ? 'contada' : '', recuento.sitios ? { partes: Object.entries(SITIOS).map(([k, texto]) => ({ texto, normal: recuento.sitios[k], estado: k === 'queda' ? 'se quita más abajo' : '' })) } : {});
+  if (recuento.importe == null) incompleta.push(recuento.sinSaber ?? 'Recuento');
+  pon('hay', recuento.titulo ?? (d.recuento ? `Recuento del ${corta(recuento.cuando)}` : 'Recuento'), recuento.importe, recuento.estado ?? (d.recuento ? 'contada' : ''), recuento.partes ? { partes: recuento.partes } : recuento.sitios ? { partes: Object.entries(SITIOS).map(([k, texto]) => ({ texto, normal: recuento.sitios[k], estado: k === 'queda' ? 'se quita más abajo' : '' })) } : {});
 
   // Al pagar la saca sale mucho dinero de golpe: hasta contar otra vez no se sabe cuánto queda.
   if (d.pagada && d.recuento && d.recuento.cuando <= d.pagada) incompleta.push(`Un recuento después de pagar la saca del ${corta(d.pagada)}`);
   // Qué parte de un turno ya está en el recuento: los turnos cerrados al contar, y lo vendido hasta entonces del que estaba abierto.
-  const diaR = dia(recuento.cuando), orden = (t) => d.ajustes.turnos.findIndex((x) => x.nombre === t);
+  // Con los Excel puede haber un corte por sitio (S22): `cuando` es el más antiguo, `hasta` el más nuevo y `tienda` el del estanco, que es donde están las cajas.
+  const corteT = recuento.tienda ?? recuento.cuando, hasta = recuento.hasta ?? recuento.cuando, diaR = dia(corteT), orden = (t) => d.ajustes.turnos.findIndex((x) => x.nombre === t);
   // `sinAyer`: el último día abierto antes del recuento, si su caja no se contó.
-  const desdeR = recuento.sinAyer ?? diaR;
-  const dentro = (f, t) => (recuento.cerrados == null ? cierre(f, t) <= recuento.cuando : f < desdeR || (f === diaR && orden(t) < recuento.cerrados));
+  // `ultima`: la última caja que el Excel dice que lleva dentro.
+  const desdeR = recuento.ultima?.dia ?? recuento.sinAyer ?? diaR;
+  const dentro = (f, t) => (recuento.ultima ? f < recuento.ultima.dia || (f === recuento.ultima.dia && orden(t) <= orden(recuento.ultima.turno)) : recuento.cerrados == null ? cierre(f, t) <= corteT : f < desdeR || (f === diaR && orden(t) < recuento.cerrados));
   const antes = (f, t) => (recuento.abierta && f === diaR && orden(t) === recuento.cerrados ? recuento.vendido ?? null : 0), MITAD = 'el recuento se hizo a mitad de ese turno';
 
   // Pagos (R1, R5). Lo pagado resta solo si es posterior a la foto del sitio de donde salió.
@@ -85,7 +88,8 @@ export function calcular(d, apuntes = []) {
 
   // Entradas posteriores (R1c, R1b)
   for (const e of d.entradas || []) {
-    if (e.cuando > foto(e.en)) pon('hay', e.texto, e.importe, e.estado, { extra: e.en === 'banco' });
+    // Entre dos cortes no se sabe si ya está: lo que sale se quita y lo que entra no se suma.
+    if (e.cuando > (e.en === 'caja' && e.importe > 0 ? hasta : foto(e.en))) pon('hay', e.texto, e.importe, e.estado, { extra: e.en === 'banco' });
   }
 
   // Efectivo del recuento o de la caja que ya está en el banco (S12).
@@ -93,7 +97,7 @@ export function calcular(d, apuntes = []) {
 
   // Salidas de la caja (S7, S8): el cierre ya las trae restadas. Solo vuelve lo guardado; lo que no se sabe se enseña y no se cuenta.
   // La caja del día del pago no se cuenta (S5): sus movimientos, tampoco.
-  const movs = (d.movs ?? []).filter((m) => m.cuando > recuento.cuando && dia(m.cuando) < pago), salidas = movs.filter((m) => m.importe < 0), dudosas = salidas.filter((m) => !m.clase);
+  const movs = (d.movs ?? []).filter((m) => m.cuando > corteT && dia(m.cuando) < pago), salidas = movs.filter((m) => m.importe < 0), dudosas = salidas.filter((m) => !m.clase);
   for (const m of salidas.filter((x) => x.clase === 'guardado')) pon('hay', `Guardado el ${corta(m.cuando)}: ${m.texto}`, -m.importe, 'salió de la caja, pero sigue estando');
   for (const m of dudosas) pon('aparte', `Salida del ${corta(m.cuando)} sin explicar: ${m.texto}`, -m.importe, 'no está contada');
   if (dudosas.length) avisos.push(`${dudosas.length === 1 ? 'Hay una salida' : `Hay ${dudosas.length} salidas`} de la caja sin explicar: ${euros(-dudosas.reduce((q, m) => q + m.importe, 0))}. Di qué fue en «Entradas y salidas de la caja»`);
@@ -138,6 +142,8 @@ export function calcular(d, apuntes = []) {
     const cerrado = delDia.some((p) => p.cerrado);
     if (cerrado && !(d.turnos || []).some((x) => x.dia === f) && !d.ajustes.turnos.some((t) => contados.has(`${f}|${t.nombre}`))) continue;
     let vendido = 0, sinDato = 0, noSabe = '';
+    // Una previsión puede ser solo de lo que queda de día desde una hora: lo vendido antes ya no se le quita.
+    const queda = delDia.find((p) => !p.turno)?.desde, yaPaso = (t) => queda && cierre(f, t) <= `${f}T${queda}`;
     const entera = (d.turnos || []).find((x) => x.dia === f && x.turno === 'día');
     if (entera) { cajaDelDia(f, entera); continue; }
     for (const { nombre: t } of d.ajustes.turnos) {
@@ -146,7 +152,7 @@ export function calcular(d, apuntes = []) {
       if (c && c.importe === null && cuenta) avisos.push(dosCifras(f, t, c));
       const efectivo = c?.importe ?? s?.efectivo;
       if (c?.importe != null || s) {
-        vendido += (s?.efectivo != null ? s.efectivo - deMas(s) : efectivo ?? 0) + (s?.tarjeta ?? 0);
+        if (!yaPaso(t)) vendido += (s?.efectivo != null ? s.efectivo - deMas(s) : efectivo ?? 0) + (s?.tarjeta ?? 0);
         if (!cuenta) continue;
         if (c?.importe != null) ponContada(f, t, c, s?.efectivo != null && s.efectivo !== c.importe ? ` · el cierre dice ${euros(s.efectivo)}` : '');
         else {
@@ -158,6 +164,7 @@ export function calcular(d, apuntes = []) {
         if (s?.tarjeta && cuando > foto('banco')) pon('aparte', `Tarjeta del ${corta(f)}, ${t}`, s.tarjeta, 'llegará por el banco');
         continue;
       }
+      if (!cuenta && yaPaso(t)) continue;
       if (!cuenta) { noSabe ||= `Caja del ${corta(f)}, ${t}, para saber lo que queda por vender`; continue; }
       if (cerrado) continue;
       const suya = delDia.find((p) => p.turno === t);
@@ -184,6 +191,7 @@ export function calcular(d, apuntes = []) {
     pon('hay', 'Bizum que pueden estar contados dos veces', t('normal'), 'posible repetición, hasta contar la caja', { poco: t('poco'), partes: repes });
     avisos.push(`Posible repetición: ${euros(-t('normal'))} de Bizum pueden estar en la caja y en el banco. Se quitan hasta contar la caja`);
   }
+  for (const x of d.aparte ?? []) pon('aparte', x.texto, x.importe, x.estado);
   if (saca.pago) pon('aparte', `Ventas del ${corta(pago)}, el día del pago`, null, 'la caja de esa mañana no se cuenta', { sinCifra: true });
   const de = prev ? `prevista · ${prev.origen === 'media' ? 'media, no motor' : prev.origen}, ${corta(prev.hecha)}` : 'prevista';
   const resumen = (texto, partes, mas) => {
@@ -201,21 +209,21 @@ export function calcular(d, apuntes = []) {
   else { pon('hay', 'Cambio que no se toca', null, ''); incompleta.push('Cambio que no se toca'); }
   const huchas = [], maquinas = [], medias = new Set();
   // Lo recogido antes de contar está en el recuento, salvo que se dijera que la última recogida se dejó aparte.
-  const ultimaDe = (m) => (d.recogidas || []).filter((r) => r.maquina === m && r.importe != null && r.cuando <= recuento.cuando).map((r) => r.cuando).sort().at(-1);
+  const ultimaDe = (m) => (d.recogidas || []).filter((r) => r.maquina === m && r.importe != null && r.cuando <= hasta).map((r) => r.cuando).sort().at(-1);
   for (const [m, x] of Object.entries(recuento.maquinas ?? {})) if (x === 'no' && !ultimaDe(m)) avisos.push(`Lo recogido de ${m} está aparte del recuento y no sé cuánto es. Mete el archivo de recaudaciones`);
   for (const r of d.recogidas || []) {
     const aparte = recuento.maquinas?.[r.maquina] === 'no' && r.importe != null && r.cuando === ultimaDe(r.maquina);
-    if (r.importe != null && (r.cuando > recuento.cuando || aparte)) pon('hay', `Recogida de ${r.maquina}`, r.importe, `recogida el ${corta(r.cuando)}${aparte ? ', aparte del recuento' : ''}`);
+    if (r.importe != null && (r.cuando > hasta || aparte)) pon('hay', `Recogida de ${r.maquina}`, r.importe, `recogida el ${corta(r.cuando)}${aparte ? ', aparte del recuento' : ''}`);
   }
   for (const h of d.huchas || []) {
     const suyas = (d.recogidas || []).filter((r) => r.maquina === h.maquina);
     const hechas = suyas.filter((r) => r.importe != null && r.cuando > h.cuando);
     // Se contó lo de esa máquina, pero la medida es de antes y todavía no ha llegado su recogida: estaría dos veces.
-    const contada = !hechas.length && h.cuando <= recuento.cuando && recuento.maquinas?.[h.maquina] === 'si';
+    const contada = !hechas.length && h.cuando <= hasta && recuento.maquinas?.[h.maquina] === 'si';
     if (contada) avisos.push(`Lo recogido de ${h.maquina} ya está en el recuento. Su hucha no se cuenta hasta que metas un informe más nuevo`);
     if (!hechas.length && !contada) huchas.push({ maquina: h.maquina, texto: h.maquina, normal: h.importe, estado: `medida el ${corta(h.cuando)}, sin recoger` });
     for (const r of suyas.filter((x) => x.importe == null && x.cuando < ahora && x.cuando > h.cuando)) avisos.push(`${r.maquina}: había recogida el ${corta(r.cuando)} y falta el importe`);
-    const desde = dia([h.cuando, ...hechas.map((r) => r.cuando), ...(contada ? [recuento.cuando] : [])].sort().at(-1));
+    const desde = dia([h.cuando, ...hechas.map((r) => r.cuando), ...(contada ? [hasta] : [])].sort().at(-1));
     const ultima = suyas.filter((r) => r.importe == null && r.cuando >= ahora && r.cuando < (saca.pago ?? pago)).map((r) => dia(r.cuando)).sort().at(-1);
     // El día de la medida y el de la recogida van a medias: no se cuentan, y se dice (S3).
     if (ultima) { medias.add(desde); medias.add(ultima); }

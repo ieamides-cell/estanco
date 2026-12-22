@@ -281,9 +281,11 @@ function ingresos(cont) {
 function filas() {
   const { v, d, r } = ctx, F = [], falla = (re) => r.incompleta.some((t) => re.test(t)), s = lista(v, 'saca').filter((x) => !x.datos.pagada).sort((a, b) => a.datos.pago.localeCompare(b.datos.pago))[0]?.datos;
   const pon = (id, titulo, montar, texto, falta = false) => F.push({ id, titulo, montar, texto, falta });
-  pon('saca', 'La saca', saca, !s ? 'falta' : `${larga(s.pago)}${importeSaca(s) == null ? ', falta el importe' : `, ${euros(importeSaca(s))}`}`, !s || importeSaca(s) == null);
-  pon('recuento', 'Recuento de todo el efectivo', recuento, falla(/^Un recuento después/) ? 'falta uno después de pagar' : !d.recuento ? 'falta' : `${corta(d.recuento.cuando)}, ${euros(d.recuento.importe)}`, !d.recuento || falla(/^(Un recuento después|Cuánto marcaba)/));
-  pon('cambio', 'Cambio que no se toca', cambio, d.cambio ? euros(d.cambio.importe) : 'falta', !d.cambio);
+  const E = d.saca?.excel && d.saca, tE = E && (E.oficial?.importe ?? E.lineas.reduce((q, l) => (q === null || l.importe == null ? null : q + l.importe), 0)), dudaE = falla(/^Cuánto es la saca/);
+  if (E) pon('saca', 'La saca', saca, `${larga(E.pago)}${dudaE || tE == null ? ', sin cerrar' : `, ${euros(tE)}`}, del Excel`, dudaE || tE == null);
+  else pon('saca', 'La saca', saca, !s ? 'falta' : `${larga(s.pago)}${importeSaca(s) == null ? ', falta el importe' : `, ${euros(importeSaca(s))}`}`, !s || importeSaca(s) == null);
+  pon('recuento', 'Recuento de todo el efectivo', recuento, falla(/^Un recuento después/) ? 'falta uno después de pagar' : !d.recuento ? 'falta' : d.recuento.importe == null ? `falta ${d.recuento.sinSaber?.toLowerCase() ?? ''}` : `${corta(d.recuento.cuando)}, ${euros(d.recuento.importe)}${d.recuento.excel ? ', del Excel' : ''}`, d.recuento?.importe == null || falla(/^(Un recuento después|Cuánto marcaba)/));
+  pon('cambio', 'Cambio que no se toca', cambio, d.cambio ? `${euros(d.cambio.importe)}${d.cambio.excel ? ', del Excel' : ''}` : 'falta', !d.cambio);
   const ft = falla(/^Previsión de (la tienda|ventas)/);
   pon('tienda', 'Previsión de la tienda', prevision('tienda'), ft ? 'falta' : d.saca ? 'puesta' : 'después de la saca', ft && Boolean(d.saca));
   for (const h of d.huchas ?? []) if (d.saca && diasEntre(h.cuando, d.saca.pago) > 1) { const rec = dato(v, `recoge|${h.maquina}`)?.dia, f = r.incompleta.some((t) => t.startsWith(`Previsión de ${h.maquina} del`)); pon(`maquina ${h.maquina}`, `Previsión de ${h.maquina}`, prevision(h.maquina), f ? 'falta' : rec ? `se recoge el ${corta(rec)}` : 'sin día de recogida', f); }

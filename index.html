@@ -70,6 +70,7 @@
     <p id="sin"></p>
     <ul id="segun"></ul>
     <button id="ponerFalta" type="button" hidden>Poner lo que falta</button>
+    <button id="leerExcel" type="button" hidden>Leer los Excel nuevos</button>
     <p id="recuperado" class="aviso bien" role="status"></p>
     <p class="nota"><span id="fecha"></span> · <span id="estado" role="status"></span></p>
   </section>
@@ -110,7 +111,11 @@
         <canvas id="fotoTicket" role="img" aria-label="Foto del ticket"></canvas>
         <p id="miraTicket" class="nota"></p>
         <label for="queTicket">Qué es (si quieres)</label>
-        <input id="queTicket" autocomplete="off" maxlength="60" placeholder="Bolsas, 23,45">
+        <input id="queTicket" autocomplete="off" maxlength="60" placeholder="Bolsas">
+        <div class="dos">
+          <div><label for="importeTicket">Importe (si quieres)</label><input id="importeTicket" inputmode="decimal" autocomplete="off" placeholder="23,45"></div>
+          <div><label for="conTicket">Pagado con</label><select id="conTicket"><option value="">Sin decir</option><option>caja</option><option>banco o tarjeta</option><option>dinero propio</option></select></div>
+        </div>
         <label for="quienTicket">Quién lo sube</label>
         <input id="quienTicket" autocomplete="off" maxlength="40">
         <button type="submit">Subir a Drive</button>
@@ -127,6 +132,15 @@
       <input id="quienMano" autocomplete="off">
       <p id="avisoMano" class="aviso" role="status"></p>
       <div id="filasMano"></div>
+    </details>
+  </section>
+  <section class="hoja" id="actuales" hidden>
+    <details>
+      <summary>Números de los Excel<small id="resumenActuales" class="duda"></small></summary>
+      <p id="diceActuales"></p>
+      <button id="elegirCarpeta" type="button" class="suave" hidden>Elegir la carpeta de los Excel</button>
+      <p id="notaActuales" class="nota"></p>
+      <p id="avisoActuales" class="aviso" role="status"></p>
     </details>
   </section>
   <section class="hoja" id="entrada" hidden>
