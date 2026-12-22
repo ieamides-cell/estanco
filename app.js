@@ -1,7 +1,7 @@
 import { crearLlave, abrirLlave, cambiarLlave, cerrarCaja, abrirCaja, azar, b64 } from './cofre.js';
 import { aCentimos, euros, corta, larga, dia, sumarDias } from './dinero.js';
 import { calcular, juntar } from './saca.js';
-import { vivos, aMano } from './mano.js';
+import { vivos, aMano, dato } from './mano.js';
 import { el, pintarMano, abrirLoQueFalta, olvidarMano } from './apuntar.js';
 import { leerArchivos, componer, faltan, aLocal } from './archivos.js';
 import * as almacen from './almacen.js';
@@ -171,7 +171,10 @@ async function pintar(estado) {
   aviso('estado', estado ?? (!puerta.hayAlmacen ? 'Guardado solo en este aparato' : cuando ? `Al día a las ${new Date(cuando).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}` : 'Sin poner al día todavía'));
   $('formApunte').hidden = $('entrada').hidden = !d; $('mano').hidden = !deVerdad();
   $('cinta').textContent = !d ? 'PRUEBA' : deVerdad() ? 'PRUEBA · Tus datos. Mandan los Excel' : 'PRUEBA · Datos inventados';
-  if (!d) { $('cifra').textContent = 'Todavía no hay datos'; return; }
+  if (!d) { // Aparato recién conectado: sin datos no se enseña ninguna cifra
+    for (const i of ['titulo', 'sin', 'fecha']) $(i).textContent = ''; for (const i of ['lineas', 'segun', 'avisos']) $(i).replaceChildren(); $('avisos').hidden = true;
+    $('cifra').textContent = 'Aún no han llegado los datos'; $('cifra2').textContent = puerta.hayAlmacen ? 'Saldrán cuando este aparato se ponga al día con los demás' : 'Este aparato no está conectado con los demás'; return;
+  }
   const r = calcular(d, apuntes());
   $('titulo').textContent = d.saca ? `Saca del ${larga(d.saca.pago)}` : 'Próxima saca: sin apuntar';
   const dice = (n) => (n >= 0 ? 'FALTAN ' : 'SOBRAN ') + euros(Math.abs(n));
@@ -181,6 +184,8 @@ async function pintar(estado) {
   const sin = [dice(r.normalSin).toLowerCase()];
   if (r.poco !== r.normal) sin.push(r.normalSin >= 0 && r.pocoSin >= 0 ? euros(r.pocoSin) : dice(r.pocoSin).toLowerCase());
   $('sin').textContent = falta ? '' : `Sin huchas ni banco: ${sin.join(' y ')}. Lo que se cobre por Bizum no estará en efectivo`;
+  // Con cada máquina y sin ninguna: no siempre da tiempo a recogerlas todas.
+  $('segun').replaceChildren(...(falta ? [] : r.segun).map((s) => { const li = el('li', 'linea'), t = el('span', '', s.texto); for (const m of s.con.length === 1 ? s.con : []) { const c = deVerdad() && dato(vivos(manuales()), `como|${m}`)?.texto; if (c) t.append(el('small', '', c)); } const n = el('span', '', dice(s.normal).toLowerCase()); if (s.poco !== s.normal) n.append(el('small', '', `${dice(s.poco).toLowerCase()} si se vende poco`)); li.append(t, n); return li; }));
   const ultima = deVerdad() ? lecturas().map((l) => l.cuando).sort().at(-1) : d.ahora;
   $('fecha').textContent = ultima ? `Datos del ${corta(ultima)} a las ${ultima.slice(11)}` : 'Sin archivos todavía';
   $('avisos').replaceChildren(...r.avisos.map((x) => el('li', '', x))); $('avisos').hidden = !r.avisos.length;
@@ -225,7 +230,7 @@ async function guardarMano(cambios, quien) {
 function ponerFaltan() {
   $('empezar').hidden = deVerdad(); $('faltan').hidden = !deVerdad();
   if (!deVerdad()) return;
-  const { cuenta, resto } = faltan(lecturas(), aLocal(new Date()).slice(0, 10), base().ajustes);
+  const { cuenta, resto } = faltan(lecturas(), aLocal(new Date()).slice(0, 10), base().ajustes, vivos(manuales()));
   $('faltanTitulo').textContent = cuenta.length + resto.length ? cuenta.length + resto.length === 1 ? 'Falta 1 archivo de esta mañana' : `Faltan ${cuenta.length + resto.length} archivos de esta mañana` : 'Están todos los archivos de esta mañana';
   $('faltanCuenta').replaceChildren(...cuenta.map((t) => el('li', '', t)));
   $('faltanResto').replaceChildren(...resto.map((t) => el('li', '', t))); $('faltanNota').hidden = !resto.length;
@@ -252,7 +257,7 @@ async function meter(archivos) {
 // Turnos que se pueden apuntar: de hoy hacia atrás, hasta el día del recuento.
 function ponerTurnos(d) {
   const s = $('turno'), antes = s.value, ops = [], hoy = dia(d.ahora);
-  for (let f = hoy; f >= (d.recuento ? dia(d.recuento.cuando) : sumarDias(hoy, -6)); f = sumarDias(f, -1)) {
+  for (let f = hoy; f >= (d.recuento ? d.recuento.sinAyer ?? dia(d.recuento.cuando) : sumarDias(hoy, -6)); f = sumarDias(f, -1)) {
     for (const { nombre } of d.ajustes.turnos) ops.push([`${f}|${nombre}`, `${f === hoy ? 'Hoy' : f === sumarDias(hoy, -1) ? 'Ayer' : larga(f)}, ${nombre}`]);
   }
   s.replaceChildren(...ops.map(([v, x]) => { const o = el('option', '', x); o.value = v; return o; }));
@@ -263,7 +268,9 @@ async function entrar(estado) {
   const danadas = await leerDelAparato(), m = maestra;
   const fallo = await puerta.abrir(m, llave, familia.antes); if (maestra !== m) return;
   // Se da a conocer desde que entra, aunque solo mire: si no, no se le podría dejar fuera desde otro.
-  if (!mia.vez && !danadas) await guardarMia();
+  // Deja dicho qué código de conexión ha usado: así otro aparato sabe que ya no vale.
+  const usado = puerta.paseUsado(), apunta = usado && !mia.pases?.includes(usado); if (apunta) (mia.pases ??= []).push(usado);
+  if ((!mia.vez || apunta) && !danadas) await guardarMia();
   ver('principal'); $('quien').value = mia.quien;
   await pintar(danadas ? `${danadas} caja(s) dañada(s) en este aparato` : fallo || estado); decirConexion(fallo);
   ponerAlDia();
@@ -272,7 +279,7 @@ async function entrar(estado) {
 function bloquear() {
   soltar?.(); soltar = null; puerta.cerrar(); olvidarConexion(); $('conectarAbrir').hidden = true; olvidarAparatos(); olvidarRespaldo(); aviso('recuperado', '', true); $('formCambiada').hidden = true; $('formCambiada').reset(); aviso('avisoCambiada'); familia = null; cambios = []; viejas = [];
   cierre = null; maestra = null; mia = null; otras = new Map(); olvidarMano(); $('cajaMotivo').replaceChildren(); $('cajaMotivo').hidden = true;
-  for (const i of ['lineas', 'leidos', 'faltanCuenta', 'faltanResto', 'faltanTitulo']) $(i).replaceChildren();
+  for (const i of ['lineas', 'segun', 'leidos', 'faltanCuenta', 'faltanResto', 'faltanTitulo']) $(i).replaceChildren();
   for (const d of document.querySelectorAll('#principal details')) d.open = false;
   $('vistos').hidden = true;
   for (const i of ['titulo', 'cifra', 'cifra2', 'sin', 'fecha', 'avisos', 'turno', 'cuantos', 'estado', 'avisoApunte', 'avisoEntrada']) aviso(i);
@@ -313,13 +320,22 @@ $('formNueva').addEventListener('submit', (ev) => {
   });
 });
 
+const CADUCADO = 'Ese código ha caducado. Haz otro en el aparato que ya funciona. Si lo acabas de hacer, mira que la fecha y la hora de los dos aparatos estén bien';
+// Un código vale para un solo aparato: el que lo usa lo deja apuntado en su caja. Ayuda a no reutilizarlo; lo que protege los datos es la contraseña.
+async function yaUsado(n, cajas) {
+  const id = puerta.paseUsado(); if (!id) return false;
+  for (const c of cajas) try { if (c && (await abrirCaja(n.maestra, n.llave, c)).pases?.includes(id)) return true; } catch { /* de otra contraseña o dañada */ }
+  return false;
+}
 $('formUnir').addEventListener('submit', (ev) => {
   ev.preventDefault();
   ocupado(ev.target, async () => {
     let cajas;
     try {
       const { conGoogle, dentro } = puerta.estado(); esperando('avisoUnir');
-      if (conGoogle && !dentro && !await puerta.entrarConPase($('claveUnir').value)) return aviso('avisoUnir', 'Esa contraseña no es. Si se ha cambiado, haz otro código en el aparato que ya funciona');
+      const r = conGoogle && !dentro ? await puerta.entrarConPase($('claveUnir').value) : 'bien';
+      if (r === 'caducado') { await puerta.rechazarPase(); pintarEntrada(); return aviso('avisoUnir', CADUCADO); }
+      if (r !== 'bien') return aviso('avisoUnir', 'Esa contraseña no es. Si se ha cambiado, haz otro código en el aparato que ya funciona');
     } catch (e) { pintarEntrada(); return aviso('avisoUnir', e.dicho ? e.message : 'No se ha podido terminar la conexión con Google. Prueba otra vez'); }
     try { cajas = (await puerta.traer()).map((x) => x.caja); } catch (e) { return aviso('avisoUnir', e.dicho ? e.message : 'Para esto hace falta conexión'); }
     const llaves = cajas.filter((c) => c?.version === 1).map((c) => c.llave);
@@ -327,6 +343,7 @@ $('formUnir').addEventListener('submit', (ev) => {
     const n = await probar($('claveUnir').value, llaves);
     if (!n) return aviso('avisoUnir', 'Esa contraseña no es');
     if (await yaNoVale(n, llaves)) return aviso('avisoUnir', 'Esa contraseña ya no vale: se cambió en otro aparato. Escribe la nueva');
+    if (await yaUsado(n, cajas)) { await puerta.rechazarPase(); pintarEntrada(); return aviso('avisoUnir', 'Ese código ya se usó en otro aparato. Haz otro en el aparato que ya funciona'); }
     if (!await cerrojo()) return aviso('avisoUnir', DOS);
     if (await yaEmpezada()) return;
     ({ llave, maestra } = n); aparato = nuevoId();

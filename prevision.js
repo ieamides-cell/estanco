@@ -5,8 +5,8 @@ import { vigentes, turnoDe } from './archivos.js';
 import { festivo } from './mano.js';
 
 export const CUANTOS = 4, SEMANAS = 8;
-// Mientras 5 EXCEL no la compare con el motor, se enseña pero no se puede usar en la cuenta.
-export const APROBADA = false;
+// Antes de poder usarla en la cuenta hay que haberla comparado al menos estos días con la previsión del motor (5 EXCEL, 22/12/2026).
+export const MINIMO = 6;
 const semana = (f) => new Date(`${f}T12:00Z`).getUTCDay(), suma = (xs) => xs.reduce((a, b) => a + b, 0);
 export const claveAparte = (de, f) => `aparta|${de}|${f}`;
 
@@ -61,14 +61,21 @@ export function acierto(ventas, hoy, fuera = () => false, atras = 28) {
   return { dias, cuantos: dias.length, real, normal, poco: suma(dias.map((d) => d.poco)), fallo: Math.round(suma(dias.map((d) => Math.abs(d.normal - d.real))) / dias.length), peor: dias.filter((d) => d.real < d.poco).length };
 }
 
+// La media al lado del motor: lo que habría dicho cada uno y lo que se vendió. `puestas`: Map(día -> previsión del motor, puesta a mano a tiempo).
+export function comparar(ventas, puestas, fuera = () => false) {
+  const dias = [...puestas].filter(([f]) => ventas.has(f) && !festivo(f) && !fuera(f)).map(([f, motor]) => ({ dia: f, real: ventas.get(f), motor, media: mediaDe(ventas, semana(f), f, fuera).normal })).filter((d) => d.media != null).sort((a, b) => a.dia.localeCompare(b.dia));
+  const t = (k) => suma(dias.map((d) => d[k])), falla = (k) => (dias.length ? Math.round(suma(dias.map((d) => Math.abs(d[k] - d.real))) / dias.length) : 0);
+  return { dias, cuantos: dias.length, vale: dias.length >= MINIMO, real: t('real'), motor: t('motor'), media: t('media'), falloMotor: falla('motor'), falloMedia: falla('media') };
+}
+
 // La semana que queda al aceptar la media: solo los días que la tienen. Lo demás se queda como estaba.
 export const aceptar = (de, antes = {}) => ({ ...antes, ...Object.fromEntries(Object.entries(de.semana).filter(([, m]) => m.normal != null).map(([i, m]) => [i, { normal: m.normal, poco: m.poco, origen: 'media' }])) });
 
 // La tabla entera: para la tienda y cada máquina, los siete días de la semana.
-export function tabla(lecturas, ajustes, hoy, fuera = () => false) {
+export function tabla(lecturas, ajustes, hoy, fuera = () => false, puestas = () => new Map()) {
   const { bien, mal } = ventasTienda(lecturas, ajustes), de = { tienda: bien, ...ventasMaquinas(lecturas) };
   return Object.fromEntries(Object.entries(de).filter(([, v]) => v.size).map(([q, v]) => {
     const no = (f) => fuera(q, f), cuales = [1, 2, 3, 4, 5, 6, 0].filter((i) => q !== 'tienda' || !(ajustes.cerrado ?? []).includes(i));
-    return [q, { semana: Object.fromEntries(cuales.map((i) => [i, mediaDe(v, i, hoy, no)])), orden: cuales, acierto: acierto(v, hoy, no), ...(q === 'tienda' ? { mal } : {}) }];
+    return [q, { semana: Object.fromEntries(cuales.map((i) => [i, mediaDe(v, i, hoy, no)])), orden: cuales, acierto: acierto(v, hoy, no), compara: comparar(v, puestas(q), no), ...(q === 'tienda' ? { mal } : {}) }];
   }));
 }

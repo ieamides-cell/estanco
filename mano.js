@@ -3,10 +3,18 @@
 import { euros, dia, sumarDias, corta, larga } from './dinero.js';
 
 const FIJOS = ['01-01', '01-06', '05-01', '08-15', '10-12', '11-01', '12-06', '12-08', '12-25'];
-export const festivo = (f) => FIJOS.includes(f.slice(5));
+// Viernes Santo cambia cada año: dos días antes del Domingo de Pascua.
+function viernesSanto(y) {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor((8 * b + 13) / 25), h = (19 * a + b - Math.floor(b / 4) - d + 15) % 30, l = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - h - (c % 4)) % 7, n = h + l - 7 * Math.floor((a + 11 * h + 22 * l) / 451) + 114;
+  return sumarDias(`${y}-${String(Math.floor(n / 31)).padStart(2, '0')}-${String((n % 31) + 1).padStart(2, '0')}`, -2);
+}
+// Las fiestas nacionales, más las locales que se hayan puesto a mano (`v`).
+export const festivo = (f, v) => FIJOS.includes(f.slice(5)) || f === viernesSanto(+f.slice(0, 4)) || Boolean(v && dato(v, `fiesta|${f}`));
+// El último día que se abrió antes de ese.
+export function abiertoAntes(f, cerrados = [], v) { let x = sumarDias(f, -1); while (cerrados.includes(semana(x)) || festivo(x, v)) x = sumarDias(x, -1); return x; }
 const semana = (f) => new Date(`${f}T12:00Z`).getUTCDay();
 const igual = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-export const nombreDe = (clave) => ({ cambio: 'el cambio que no se toca', saca: 'la saca', pago: 'un pago', recuento: 'un recuento', mueve: 'un movimiento de dinero', semana: 'la previsión de la semana', aparta: 'un día apartado de la media', prev: `la previsión del ${corta(clave.split('|').at(-1) ?? '')}`, recoge: `la recogida de ${clave.split('|')[1]}` }[clave.split('|')[0]] ?? 'un dato');
+export const nombreDe = (clave) => ({ cambio: 'el cambio que no se toca', saca: 'la saca', pago: 'un pago', recuento: 'un recuento', mueve: 'un movimiento de dinero', semana: 'la previsión de la semana', aparta: 'un día apartado de la media', fiesta: 'una fiesta local', ingreso: 'un ingreso en el banco', salida: 'un movimiento de la caja', concepto: 'un concepto recordado', entrada: 'un concepto recordado', prev: `la previsión del ${corta(clave.split('|').at(-1) ?? '')}`, recoge: `la recogida de ${clave.split('|')[1]}` }[clave.split('|')[0]] ?? 'un dato');
 
 // clave -> lo que nadie ha sustituido. Si dos aparatos han puesto cosas distintas sin verse, salen las dos: aquí no se elige.
 export function vivos(manuales) {
@@ -24,14 +32,14 @@ export const dato = (v, clave) => { const x = v.get(clave); return x?.distintos.
 export const lista = (v, tipo) => [...v.values()].filter((x) => x.clave.startsWith(`${tipo}|`) && x.distintos.some((m) => m.datos)).map((x) => ({ clave: x.clave, varios: x.distintos.length > 1, quien: x.distintos.at(-1).quien, creado: x.distintos.at(-1).creado, datos: x.distintos.findLast((m) => m.datos).datos }));
 
 export const claveRecibo = (r) => `pago|recibo ${r.dia} ${r.importe} ${r.n}`;
-export const claveConcepto = (t) => `concepto|${t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim()}`;
+export const claveConcepto = (t, entra = false) => `${entra ? 'entrada' : 'concepto'}|${t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim()}`;
 
-// Un día de previsión: manda lo puesto para ese día; si no, la semana normal. En festivo no se supone nada.
+// Un día de previsión: manda lo puesto para ese día; si no, la semana normal. La tienda cierra los festivos; las máquinas venden (S14).
 export function previsto(v, de, f, cerrados = []) {
   const suyo = dato(v, `prev|${de}|${f}`);
   if (suyo) return { dia: f, ...suyo, estado: 'puesta para ese día' };
-  if (de === 'tienda' && cerrados.includes(semana(f))) return { dia: f, cerrado: true };
-  const s = festivo(f) ? null : dato(v, `semana|${de}`)?.[semana(f)];
+  if (de === 'tienda' && (cerrados.includes(semana(f)) || festivo(f, v))) return { dia: f, cerrado: true };
+  const s = dato(v, `semana|${de}`)?.[semana(f)];
   return s ? { dia: f, ...s, estado: 'semana normal' } : null;
 }
 
@@ -50,6 +58,12 @@ export function aMano(base, manuales, hoy) {
   const recuentos = lista(v, 'recuento').filter((r) => !r.varios).map((r) => r.datos).sort((a, b) => b.cuando.localeCompare(a.cuando)), mismos = recuentos.filter((r) => r.cuando === recuentos[0].cuando), duda = mismos.some((r) => r.importe !== mismos[0].importe);
   if (duda) avisosMano.push(`Hay dos recuentos del ${corta(mismos[0].cuando)} a las ${mismos[0].cuando.slice(11)} con importes distintos: ${[...new Set(mismos.map((r) => euros(r.importe)))].join(' y ')}. Quita el que no valga`);
 
+  // El cambio que no se toca solo se quita si está dentro del recuento.
+  const contado = duda ? undefined : recuentos[0], fijo = dato(v, 'cambio'), queda = contado?.sitios?.queda; let cambio = fijo ?? undefined;
+  if (queda === 0) cambio = { fecha: dia(contado.cuando), ...fijo, importe: 0, fuera: true };
+  else if (queda > 0 && !fijo) cambio = { importe: queda, fecha: dia(contado.cuando), delRecuento: true };
+  else if (queda > 0 && queda !== fijo.importe) avisosMano.push(`En el recuento hay ${euros(queda)} de cambio que se queda y el fijado es de ${euros(fijo.importe)}. Se quita el fijado`);
+
   const pagos = lista(v, 'pago').map((p) => ({ ...p.datos, recibo: p.clave.startsWith('pago|recibo ') ? p.clave : undefined, ...(p.varios ? { importe: null } : {}) }));
   const vistos = new Map();
   for (const p of pagos.filter((x) => x.importe != null && !x.pagado)) { const k = `${p.importe}|${p.vence}`; if (vistos.has(k)) avisosMano.push(`${vistos.get(k)} y ${p.texto} tienen el mismo importe y la misma fecha. Si son el mismo pago, quita uno`); vistos.set(k, p.texto); }
@@ -66,7 +80,7 @@ export function aMano(base, manuales, hoy) {
   const recogidas = lista(v, 'recoge').filter((r) => !r.varios).map((r) => ({ maquina: r.clave.split('|')[1], cuando: `${r.datos.dia}T23:59`, importe: null }));
   let prevision;
   if (saca) {
-    const hasta = saca.pago < hoy ? hoy : saca.pago, desde = dia(recuentos[0]?.cuando ?? hoy), dias = [];
+    const hasta = saca.pago < hoy ? hoy : saca.pago, desde = recuentos[0]?.sinAyer ?? dia(recuentos[0]?.cuando ?? hoy), dias = [];
     for (let f = desde; f < hasta && dias.length < 90; f = sumarDias(f, 1)) dias.push(f);
     const de = (q) => dias.map((f) => previsto(v, q, f, base.ajustes.cerrado)).filter(Boolean);
     const puestas = [...v.values()].filter((x) => /^(prev|semana)\|/.test(x.clave)).flatMap((x) => x.distintos.map((m) => m.creado)).sort();
@@ -75,9 +89,9 @@ export function aMano(base, manuales, hoy) {
     const usadas = [...tienda.filter((p) => !p.cerrado), ...maquinas], medias = usadas.filter((p) => p.origen === 'media').length, origen = !medias ? 'puesta a mano' : medias === usadas.length ? 'media' : 'parte a mano y parte media, no motor';
     if (puestas.length) prevision = { origen, hecha: puestas.at(-1).slice(0, 10), semanaDe: [...v.values()].filter((x) => x.clave.startsWith('semana|')).map((x) => x.distintos.at(-1).creado.slice(0, 10)).sort()[0],
       tienda, maquinas };
-    else if (dias.some((f) => base.ajustes.cerrado?.includes(semana(f)))) prevision = { origen: 'puesta a mano', hecha: hoy, tienda, maquinas: [] };
+    else if (tienda.some((p) => p.cerrado)) prevision = { origen: 'puesta a mano', hecha: hoy, tienda, maquinas: [] };
   }
   const clases = {};
-  for (const x of v.values()) if (/^(salida|concepto)\|/.test(x.clave) && dato(v, x.clave)) clases[x.clave] = dato(v, x.clave).clase;
-  return { ...base, avisosMano, saca, pagada, recuento: duda ? undefined : recuentos[0], cambio: dato(v, 'cambio') ?? undefined, pagos, entradas, recogidas, prevision, clases };
+  for (const x of v.values()) if (/^(salida|concepto|entrada|ingreso)\|/.test(x.clave) && dato(v, x.clave)) clases[x.clave] = dato(v, x.clave).clase;
+  return { ...base, avisosMano, saca, pagada, recuento: contado, cambio, pagos, entradas, recogidas, prevision, clases };
 }

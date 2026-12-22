@@ -1,7 +1,7 @@
 // Qué va en cada hoja del Excel. Sale todo lo guardado, también lo corregido o sustituido: una columna dice si vale.
-import { juntar } from './saca.js';
+import { juntar, SITIOS } from './saca.js';
 import { vivos } from './mano.js';
-import { vigentes, turnoDe, claseDe, CLASES, aLocal } from './archivos.js';
+import { vigentes, turnoDe, claseDe, nombreClase, CLASES, ENTRAN, aLocal } from './archivos.js';
 import { dia, sumarDias } from './dinero.js';
 
 const local = (t) => (t?.endsWith('Z') ? aLocal(new Date(t)) : t);
@@ -20,7 +20,8 @@ function cuenta({ d, r }) {
     for (const p of l.partes ?? []) pon(p, `    ${p.texto}`, 'No. Es parte de la línea de arriba');
   }
   const nota = falta ? `Cuenta incompleta. No se sabe: ${r.incompleta.join(', ')}` : 'Lo que hay que pagar menos lo que hay y lo que se espera';
-  filas.push(['Resultado', 'Falta para la saca. Si es negativo, sobra', falta ? null : r.normal, falta ? null : r.poco, nota, ''], ['Resultado', 'Lo mismo, sin contar huchas ni banco', falta ? null : r.normalSin, falta ? null : r.pocoSin, nota, '']);
+  filas.push(['Resultado', 'Falta para la saca. Si es negativo, sobra', falta ? null : r.normal, falta ? null : r.poco, nota, ''], ['Resultado', 'Lo mismo, sin contar huchas ni banco', falta ? null : r.normalSin, falta ? null : r.pocoSin, nota, ''],
+    ...(r.segun ?? []).map((s) => ['Según las máquinas', s.texto, falta ? null : s.normal, falta ? null : s.poco, nota, '']));
   return { nombre: 'Cuenta de hoy', columnas: 'Apartado|Concepto|Importe:euros|Si se vende poco:euros|Cómo se sabe|¿Suma en la cuenta?', filas, siempre: d };
 }
 function notas({ d, r, verdad, cuando }) {
@@ -41,16 +42,20 @@ function cajas({ contenidos, apuntes }) {
 const previsto = (x) => [x.normal, x.poco, x.cerrado ? 'Sí' : null, x.origen === 'media' ? 'Media de las ventas' : 'Puesta a mano'];
 const MANO = {
   saca: ['Sacas', 'Día del pago:dia|Pedido:euros|De dónde sale|Recargas:euros|Total de Logista:euros|Pagada el:momento', (x) => [[x.pago, x.pedido, uno({ factura: 'Factura de Logista', pedido: 'Pedido, sin factura todavía', ojo: 'Calculado a ojo' }, x.origen), x.recargas, x.total, x.pagada]]],
-  recuento: ['Recuentos', 'Contado el:momento|Importe:euros|Cómo estaba la tienda|Efectivo que marcaba Strator:euros', (x, _, aj) => [[x.cuando, x.importe, x.cerrados == null ? null : x.abierta ? `Abierta, turno de ${aj.turnos[x.cerrados]?.nombre ?? '?'}` : `Turnos ya cerrados ese día: ${x.cerrados}`, x.vendido]]],
+  recuento: ['Recuentos', `Contado el:momento|Importe:euros|${Object.values(SITIOS).map((t) => `${t}:euros`).join('|')}|Cómo estaba la tienda|Caja que no estaba dentro:dia|Efectivo que marcaba Strator:euros|Lo recogido de las máquinas`, (x, _, aj) => [[x.cuando, x.importe, ...Object.keys(SITIOS).map((k) => x.sitios?.[k] ?? null), x.cerrados == null ? null : x.abierta ? `Abierta, turno de ${aj.turnos[x.cerrados]?.nombre ?? '?'}` : `Turnos ya cerrados ese día: ${x.cerrados}`, x.sinAyer, x.vendido, Object.entries(x.maquinas ?? {}).map(([m, y]) => `${m}: ${y === 'si' ? 'dentro del recuento' : 'aparte'}`).join('; ') || null]]],
   cambio: ['Cambio que no se toca', 'Fijado el:dia|Importe:euros', (x) => [[x.fecha, x.importe]]],
   pago: ['Otros pagos', 'Qué es|Importe:euros|Se puede pagar hasta:dia|Con qué dinero|Pagado el:momento|De dónde salió', (x) => [[x.texto, x.importe, x.vence, x.con === 'aparte' ? x.conQue : uno(quien, x.con), x.pagado, x.pagado ? uno(quien, x.de) : null]]],
   mueve: ['Dinero que se mueve', 'Cuándo:momento|Qué ha pasado|Qué es|Importe:euros|Dónde ha entrado', (x) => [[x.cuando, uno({ alBanco: 'Efectivo que se lleva al banco', delBanco: 'Efectivo que se saca del banco', entra: 'Dinero que entra y no es una venta' }, x.que), x.texto, x.importe, x.que === 'entra' ? uno({ caja: 'En efectivo', banco: 'En el banco' }, x.en) : null]]],
   prev: ['Previsión por día', 'De|Día:dia|Normal:euros|Floja:euros|Cerrado|De dónde sale', (x, k) => [[de(k[0]), k[1], ...previsto(x)]]],
   semana: ['Semana normal', 'De|Día de la semana|Normal:euros|Floja:euros|Cerrado|De dónde sale', (x, k) => Object.entries(x).map(([i, p]) => [de(k[0]), uno(SEMANA, i), ...previsto(p)])],
   recoge: ['Recogidas previstas', 'Máquina|Día:dia', (x, k) => [[k[0], x.dia]]],
+  como: ['Cómo se recoge', 'Máquina|Cómo', (x, k) => [[k[0], x.texto]]],
+  fiesta: ['Fiestas locales', 'Día:dia|Fiesta', (x, k) => [[k[0], x.nombre]]],
+  ingreso: ['Ingresos en el banco', 'Día:dia|Importe:euros|De dónde salió', (x, k) => [[k[0], Number(k[2]), uno({ dentro: 'De lo contado', fuera: 'No salió de ahí' }, x.clase)]]],
   aparta: ['Días fuera de la media', 'De|Día:dia', (x, k) => [[de(k[0]), k[1]]]],
-  salida: ['Qué fue cada salida', 'Salida o concepto|Turno que empezó el:momento|Importe:euros|Qué fue', (x, k) => [[null, k[0], Number(k[1]), uno(CLASES, x.clase)]]],
-  concepto: ['Qué fue cada salida', '', (x, k) => [[k.join('|'), null, null, uno(CLASES, x.clase)]]],
+  salida: ['Qué fue cada movimiento', 'Concepto|Turno que empezó el:momento|Importe:euros|Qué fue', (x, k) => [[null, k[0], Number(k[1]), uno(Number(k[1]) > 0 ? ENTRAN : CLASES, x.clase)]]],
+  concepto: ['Qué fue cada movimiento', '', (x, k) => [[k.join('|'), null, null, uno(CLASES, x.clase)]]],
+  entrada: ['Qué fue cada movimiento', '', (x, k) => [[k.join('|'), null, null, uno(ENTRAN, x.clase)]]],
 };
 function aMano({ manuales, ajustes }) {
   const todos = [...new Map(manuales.map((m) => [m.id, m])).values()].sort((a, b) => a.creado.localeCompare(b.creado)), v = vivos(todos), hojas = new Map();
@@ -70,16 +75,16 @@ function deArchivos({ lecturas, ajustes, d }) {
   const vale = (l) => (v.get(l.clave).id === l.id ? 'Sí' : 'No. Hay uno más nuevo'), son = (t) => todas.filter((l) => l.tipo === t), valen = (t) => son(t).filter((l) => v.get(l.clave).id === l.id);
   const pon = (nombre, columnas, filas) => hojas.push({ nombre, columnas, filas });
   pon('Cierres de caja', 'Desde:momento|Hasta:momento|Turno|Efectivo:euros|Tarjeta:euros|Entradas y salidas del cajón:euros|Cuáles|¿Vale?', son('cierre').map((l) => { const c = l.datos; return [c.desde, c.hasta, turnoDe(c.desde, c.hasta, ajustes.turnos), c.efectivo, c.tarjeta, c.otros.reduce((s, o) => s + o.importe, 0), c.otros.map((o) => o.texto).join('; '), vale(l)]; }));
-  const clase = (m) => uno(CLASES, d.movs?.find((x) => x.cuando === m.cuando && x.importe === m.importe && x.concepto === m.concepto)?.clase ?? claseDe(m.concepto)) ?? 'Sin explicar';
-  pon('Entradas y salidas', 'Cuándo:momento|Concepto|Tipo en Strator|Importe:euros|Qué fue|¿Vale?', son('diario').flatMap((l) => l.datos.fondos.map((m) => [m.cuando, m.concepto, m.etiqueta, m.importe, m.importe < 0 ? clase(m) : null, vale(l)])));
+  const clase = (m) => nombreClase({ importe: m.importe, clase: d.movs?.find((x) => x.cuando === m.cuando && x.importe === m.importe && x.concepto === m.concepto)?.clase ?? claseDe(m.concepto, m.importe > 0) }) ?? 'Sin explicar';
+  pon('Entradas y salidas', 'Cuándo:momento|Concepto|Tipo en Strator|Importe:euros|Qué fue|¿Vale?', son('diario').flatMap((l) => l.datos.fondos.map((m) => [m.cuando, m.concepto, m.etiqueta, m.importe, clase(m), vale(l)])));
   pon('Huchas', 'Medida el:momento|Máquina|Importe:euros|¿Vale?', son('valor').flatMap((l) => l.datos.huchas.map((h) => [l.cuando, h.maquina, h.importe, vale(l)])));
   pon('Recogidas', 'Recogida el:momento|Máquina|Importe:euros', [...new Map(valen('recogidas').flatMap((l) => l.datos.hechas).map((r) => [`${r.maquina}|${r.cuando}`, [r.cuando, r.maquina, r.importe]])).values()].sort((a, b) => a[0].localeCompare(b[0])));
   // Un día puede venir en varios informes: manda el último que se sacó.
   const porDia = new Map(); for (const l of valen('ventas')) for (let f = l.datos.desde; f <= l.datos.hasta; f = sumarDias(f, 1)) porDia.set(f, l);
   pon('Ventas de las máquinas', 'Día:dia|Máquina|Efectivo:euros|Tarjeta:euros|Informe sacado el:momento', [...porDia].sort().flatMap(([f, l]) => [...new Set(Object.keys(l.datos.por).filter((k) => k.split('|')[1] === f).map((k) => k.split('|')[0]))].sort().map((m) => [f, m, l.datos.por[`${m}|${f}|efectivo`] ?? 0, l.datos.por[`${m}|${f}|tarjeta`] ?? 0, l.cuando])));
   pon('Banco', 'Sacado el:momento|Cuenta (4 últimas cifras)|Saldo:euros|Último movimiento:dia|¿Vale?', son('banco').map((l) => [l.cuando, l.datos.cuenta, l.datos.importe, l.datos.ultimo, vale(l)]));
-  const entro = new Map(); for (const l of son('banco')) for (const [k, i] of [['bizum', 0], ['ingresos', 1]]) for (const [f, x] of Object.entries(l.datos[k] ?? {})) { const c = `${f}|${l.datos.cuenta}`; if (!entro.has(c)) entro.set(c, [null, null]); entro.get(c)[i] = x; }
-  pon('Bizum e ingresos', 'Día:dia|Cuenta (4 últimas cifras)|Bizum recibidos:euros|Efectivo ingresado:euros', [...entro].sort().map(([c, x]) => [...c.split('|'), ...x]));
+  const entro = new Map(); for (const l of son('banco')) for (const [k, i] of [['bizum', 0], ['cajero', 1], ['ingresos', 2]]) for (const [f, x] of Object.entries(l.datos[k] ?? {})) { const c = `${f}|${l.datos.cuenta}`; if (!entro.has(c)) entro.set(c, [null, null, null]); entro.get(c)[i] = x; }
+  pon('Bizum e ingresos', 'Día:dia|Cuenta (4 últimas cifras)|Bizum recibidos:euros|Ingresado en cajero:euros|Ingresado en efectivo:euros', [...entro].sort().map(([c, x]) => [...c.split('|'), ...x]));
   pon('Recibos pendientes', 'Sacado el:momento|Día:dia|Importe:euros|Concepto|Estado|¿Vale?', son('pendientes').flatMap((l) => l.datos.recibos.map((r) => [l.cuando, r.dia, r.importe, r.texto, r.estado, vale(l)])));
   pon('Ventas por producto', 'Desde:dia|Hasta:dia|Total:euros|¿Vale?', son('productos').map((l) => [l.datos.desde, l.datos.hasta, l.datos.total, vale(l)]));
   const veces = (n, a, b) => `${n} ${n === 1 ? a : b}`;

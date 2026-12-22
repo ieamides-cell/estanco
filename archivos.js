@@ -1,7 +1,7 @@
 // Los archivos de cada mañana: reconocerlos por dentro, apartar repetidos, llevarlos a la cuenta y decir cuáles faltan.
 // El nombre del archivo no decide nada. De cada uno se guardan solo las cifras que hacen falta.
-import { euros, dia, sumarDias, corta } from './dinero.js';
-import { claveRecibo, claveConcepto } from './mano.js';
+import { euros, dia, sumarDias, diasEntre, corta } from './dinero.js';
+import { claveRecibo, claveConcepto, festivo } from './mano.js';
 import { empieza, excel, paginasPdf, enColumnas, csv } from './leer.js';
 
 const MAXIMO = 10_000_000;
@@ -62,10 +62,14 @@ function cierre(filas, turnos) {
 // Qué fue cada movimiento de fondos, por el concepto escrito (S7 y S8). Si no encaja en una sola clase, lo dice una persona.
 export const CLASES = { guardado: 'Guardado', cambio: 'Cambio para las máquinas', pago: 'Pago, compra, adelanto o devolución', bizum: 'Bizum' };
 const PALABRAS = { guardado: /\bguard/, cambio: /\bcambio/, pago: /\b(pag|compr|adelant|devol|factura|prestamo|repara|arregl|recibo|nomina)/, bizum: /\bbizum/ };
-export function claseDe(concepto) {
-  const t = concepto.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase(), son = Object.keys(PALABRAS).filter((k) => PALABRAS[k].test(t));
+// Dinero que entra en la caja sin ser venta (S13). Un préstamo se cuenta. El cambio que viene de casa o de otra caja, no: ya estaba contado.
+export const ENTRAN = { prestamo: 'Préstamo', cambio: 'Cambio que ya estaba contado' };
+const PALABRAS_ENTRAN = { prestamo: /\bprest(amo|ado|ada|an|a)\b/, cambio: /\bcambio/ };
+export function claseDe(concepto, entra = false) {
+  const palabras = entra ? PALABRAS_ENTRAN : PALABRAS, t = concepto.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase(), son = Object.keys(palabras).filter((k) => palabras[k].test(t));
   return son.length === 1 ? son[0] : null;
 }
+export const nombreClase = (m) => (m.importe > 0 ? ENTRAN : CLASES)[m.clase] ?? null;
 function fondos(todos) {
   const hay = [], textos = todos.filter((t) => !/^(Página \d+\/|Diario de ventas)/i.test(t));
   for (let i = textos.indexOf('MOVIMIENTO DE FONDOS'); i >= 0; i = textos.indexOf('MOVIMIENTO DE FONDOS', i + 1)) {
@@ -126,13 +130,13 @@ function ventasMaquinas(filas, perdidas) {
 
 function banco(filas, creado) {
   const cab = filas[2], [imp, sal, num, tipo] = ['Importe', 'Saldo', 'Nro. Apunte', 'Tipo movimiento'].map((t) => cab.indexOf(t)), cuenta = filas[1][1].replace(/\s/g, '').slice(-4);
-  const movs = filas.slice(3).filter((f) => f[num]).map((f) => ({ dia: deExcel(f[0]), importe: centimos(f[imp]), saldo: centimos(f[sal]), n: +f[num], bizum: /^abono bizum/i.test(f[tipo] ?? ''), efectivo: /^ingreso en (cajero|efectivo)/i.test(f[tipo] ?? '') })).sort((a, b) => b.n - a.n);
+  const movs = filas.slice(3).filter((f) => f[num]).map((f) => ({ dia: deExcel(f[0]), importe: centimos(f[imp]), saldo: centimos(f[sal]), n: +f[num], bizum: /^abono bizum/i.test(f[tipo] ?? ''), cajero: /^ingreso en cajero/i.test(f[tipo] ?? ''), efectivo: /^ingreso en efectivo/i.test(f[tipo] ?? '') })).sort((a, b) => b.n - a.n);
   exige(movs.length && movs.every((m) => m.importe != null && m.saldo != null), 'No trae saldo');
   exige(movs.every((m, i) => !movs[i + 1] || m.saldo === movs[i + 1].saldo + m.importe), 'Los saldos no van seguidos: falta algún movimiento');
   // De los Bizum recibidos y del efectivo ingresado se guarda cuánto entró cada día. Ni quién ni para qué.
-  const bizum = {}, ingresos = {};
-  for (const m of movs) for (const [k, o] of [['bizum', bizum], ['efectivo', ingresos]]) if (m[k] && m.importe > 0) o[m.dia] = (o[m.dia] ?? 0) + m.importe;
-  return { tipo: 'banco', foto: true, clave: `banco|${cuenta}`, cuando: creado, datos: { cuenta, importe: movs[0].saldo, ultimo: movs[0].dia, bizum, ingresos }, texto: `Banco, cuenta ···${cuenta}: ${euros(movs[0].saldo)}. Último movimiento, el ${corta(movs[0].dia)}` };
+  const bizum = {}, ingresos = {}, cajero = {};
+  for (const m of movs) for (const [k, o] of [['bizum', bizum], ['efectivo', ingresos], ['cajero', cajero]]) if (m[k] && m.importe > 0) o[m.dia] = (o[m.dia] ?? 0) + m.importe;
+  return { tipo: 'banco', foto: true, clave: `banco|${cuenta}`, cuando: creado, datos: { cuenta, importe: movs[0].saldo, ultimo: movs[0].dia, bizum, ingresos, cajero }, texto: `Banco, cuenta ···${cuenta}: ${euros(movs[0].saldo)}. Último movimiento, el ${corta(movs[0].dia)}` };
 }
 
 function pendientes(filas, creado) {
@@ -208,17 +212,17 @@ export async function leerArchivos(archivos, lecturas, turnos) {
 // Pone lo leído en la cuenta. Lo escrito a mano (saca, recuento, cambio, previsión) viene en `base`.
 export function componer(base, lecturas, ahora) {
   const v = [...vigentes(lecturas).values()], de = (t) => v.filter((l) => l.tipo === t), avisos = [...(base.avisosMano ?? [])], turnos = [...(base.turnos ?? [])];
-  // Qué fue cada salida: el concepto del diario y, si no basta, lo que haya dicho una persona (S7, S8).
+  // Qué fue cada movimiento de la caja: el concepto del diario y, si no basta, lo que haya dicho una persona (S7, S8, S13).
   const clases = base.clases ?? {}, diarios = new Map(de('diario').map((l) => [l.datos.desde, l.datos.fondos])), movs = [], explicado = new Map(), desdeCuando = base.recuento?.cuando ?? de('cierre').map((l) => dia(l.datos.desde)).sort().at(-1) ?? '';
   for (const { datos: c } of de('cierre')) {
     const deCierre = c.otros.filter((o) => o.texto !== 'Fondo de caja'), suyos = diarios.get(c.desde), cuadra = suyos && suma(suyos.map((m) => m.importe)) === suma(deCierre.map((o) => o.importe)), veces = {};
     if (suyos && !cuadra && c.hasta > desdeCuando) avisos.push(`Las salidas de la caja del ${corta(c.desde)}, desde las ${c.desde.slice(11)}, no coinciden con su diario de ventas. No están contadas`);
     const lista = (cuadra ? suyos : deCierre.map((o) => ({ cuando: c.hasta, etiqueta: o.texto, importe: o.importe, concepto: '' }))).map((m) => {
       veces[m.importe] = (veces[m.importe] ?? 0) + 1;
-      const clave = `salida|${c.desde}|${m.importe}|${veces[m.importe]}`, dicho = clases[clave] ?? (m.concepto && clases[claveConcepto(m.concepto)]) ?? null;
-      return { ...m, clave, texto: m.concepto || m.etiqueta, clase: dicho || claseDe(m.concepto), aMano: Boolean(dicho) };
+      const entra = m.importe > 0, clave = `salida|${c.desde}|${m.importe}|${veces[m.importe]}`, dicho = [clases[clave], m.concepto && clases[claveConcepto(m.concepto, entra)]].find((k) => (entra ? ENTRAN : CLASES)[k]) ?? null;
+      return { ...m, clave, texto: m.concepto || m.etiqueta, clase: dicho ?? claseDe(m.concepto, entra), aMano: Boolean(dicho) };
     });
-    movs.push(...lista); explicado.set(c.desde, [...lista.map((m) => ({ texto: `${m.texto}${m.clase ? ` (${CLASES[m.clase].toLowerCase()})` : ''}`, importe: m.importe })), ...c.otros.filter((o) => o.texto === 'Fondo de caja')]);
+    movs.push(...lista); explicado.set(c.desde, [...lista.map((m) => ({ texto: `${m.texto}${m.clase ? ` (${nombreClase(m).toLowerCase()})` : ''}`, importe: m.importe })), ...c.otros.filter((o) => o.texto === 'Fondo de caja')]);
   }
   const porDia = Map.groupBy(de('cierre').map((l) => l.datos).sort((a, b) => a.desde.localeCompare(b.desde)), (c) => dia(c.desde));
   for (const [f, lista] of porDia) {
@@ -232,16 +236,26 @@ export function componer(base, lecturas, ahora) {
       turnos.push({ dia: f, turno, efectivo: suma(suyos.map((c) => c.efectivo)), tarjeta: suma(suyos.map((c) => c.tarjeta)), otros: suyos.flatMap((c) => explicado.get(c.desde)), estado: 'calculada, cierre de Strator' });
     }
   }
-  for (const m of movs) if (m.importe > 0 && m.cuando > desdeCuando) avisos.push(`El ${corta(m.cuando)} entraron ${euros(m.importe)} en la caja («${m.texto}»). Si ya estaban en el recuento, están dos veces`);
+  // Un préstamo que está en el cierre y también apuntado a mano es el mismo dinero: se cuenta una vez.
+  const aMano = (base.entradas ?? []).filter((e) => e.en === 'caja' && e.importe > 0 && e.cuando > desdeCuando);
+  for (const m of movs) if (m.importe > 0 && m.clase === 'prestamo') { const i = aMano.findIndex((e) => e.importe === m.importe && dia(e.cuando) === dia(m.cuando)); if (i >= 0) { aMano.splice(i, 1); m.repe = true; } }
   const val = de('valor')[0], hechas = new Map(de('recogidas').flatMap((l) => l.datos.hechas).map((r) => [`${r.maquina}|${r.cuando}`, r]));
   const bancos = de('banco').map((l) => ({ texto: `Banco, cuenta ···${l.datos.cuenta}`, importe: l.datos.importe, cuando: l.cuando }));
-  const porDias = (k) => { const o = {}; for (const l of de('banco')) for (const [f, i] of Object.entries(l.datos[k] ?? {})) o[f] = (o[f] ?? 0) + i; return o; }, bizum = porDias('bizum'), ingresos = porDias('ingresos');
+  const porDias = (k) => { const o = {}; for (const l of de('banco')) for (const [f, i] of Object.entries(l.datos[k] ?? {})) o[f] = (o[f] ?? 0) + i; return o; }, bizum = porDias('bizum');
   // Si la venta por Bizum ya se sacó de la caja en Strator, no se quita otra vez.
   for (const m of movs) if (m.clase === 'bizum' && bizum[dia(m.cuando)]) bizum[dia(m.cuando)] = Math.max(0, bizum[dia(m.cuando)] + m.importe);
-  // Efectivo ingresado en el banco: si salió del recuento o de la caja, está en los dos sitios hasta que se apunte.
-  for (const [f, i] of Object.entries(ingresos).sort()) {
-    const dicho = suma((base.entradas ?? []).filter((e) => e.en === 'banco' && e.importe > 0 && dia(e.cuando) === f).map((e) => e.importe));
-    if (base.recuento && f >= dia(desdeCuando) && i > dicho) avisos.push(`El ${corta(f)} se ingresaron ${euros(i - dicho)} en efectivo en el banco. Si salieron de la caja o del recuento, están dos veces: apúntalo en «Dinero que entra o cambia de sitio»`);
+  // Efectivo ingresado en el banco (S12). Si salió del recuento o de la caja, está en los dos sitios: se quita del efectivo una vez.
+  // Solo se quita solo lo que el banco llama «ingreso en cajero», de un día posterior al recuento. Lo demás lo dice una persona.
+  // Lo que ya está apuntado a mano no se quita otra vez. El banco puede ponerle fecha de unos días después.
+  const apuntado = (base.entradas ?? []).filter((e) => e.en === 'banco' && e.importe > 0).map((e) => ({ dia: dia(e.cuando), queda: e.importe })).sort((a, b) => b.dia.localeCompare(a.dia)), ingresados = [];
+  for (const [f, entro, tipo] of ['cajero', 'ingresos'].flatMap((k) => Object.entries(porDias(k)).map(([x, i]) => [x, i, k])).sort((a, b) => a[0].localeCompare(b[0]))) {
+    let i = entro;
+    for (const e of apuntado) if (e.queda && e.dia <= f && diasEntre(e.dia, f) <= 4) { const q = Math.min(i, e.queda); i -= q; e.queda -= q; }
+    if (!base.recuento || !i || f < dia(desdeCuando)) continue;
+    const clave = `ingreso|${f}|${tipo}|${i}`, dicho = clases[clave], de = dicho ?? (tipo === 'cajero' && f > dia(desdeCuando) ? 'dentro' : null);
+    ingresados.push({ dia: f, importe: i, clave, de, aMano: Boolean(dicho) });
+    if (!de) avisos.push(`El ${corta(f)} se ingresaron ${euros(i)} en efectivo en el banco. Di en «Ingresos en el banco» si salieron de la caja o del recuento: ahora pueden estar dos veces`);
+    else if (!dicho) avisos.push(`He quitado del efectivo ${euros(i)}, ingresados en el cajero el ${corta(f)}: ya están en el banco. Si no salieron de aquí, dilo en «Ingresos en el banco»`);
   }
   // Un recibo pendiente completado a mano (fecha y con qué se paga) deja de salir sin fecha.
   const cuantos = {}, puestos = new Set((base.pagos ?? []).map((p) => p.recibo).filter(Boolean)), enBanco = new Set();
@@ -250,14 +264,14 @@ export function componer(base, lecturas, ahora) {
   if (de('pendientes').length) for (const p of base.pagos ?? []) if (p.recibo && !p.pagado && !enBanco.has(p.recibo)) avisos.push(`${p.texto}: ya no sale entre los recibos pendientes del banco. Mira si está pagado`);
   // Una recogida prevista a mano deja de estarlo cuando llega la de verdad de ese día.
   const previstas = (base.recogidas ?? []).filter((p) => ![...hechas.values()].some((r) => r.maquina === p.maquina && dia(r.cuando) === dia(p.cuando)));
-  return { ...base, ahora, desde: desdeCuando, turnos, avisos, movs: movs.filter((m) => m.importe < 0), huchas: val?.datos.huchas.map((h) => ({ ...h, cuando: val.cuando })), bancos: bancos.length ? bancos : undefined, bizum,
+  return { ...base, ahora, desde: desdeCuando, turnos, avisos, movs, ingresados, huchas: val?.datos.huchas.map((h) => ({ ...h, cuando: val.cuando })), bancos: bancos.length ? bancos : undefined, bizum,
     recogidas: [...previstas, ...hechas.values()], pagos: [...(base.pagos ?? []), ...recibos.filter((r) => !puestos.has(r.recibo))] };
 }
 
 // Qué falta de los de cada mañana. `cuenta`: cambian la cuenta de la saca. `resto`: no la cambian.
-export function faltan(lecturas, hoy, ajustes) {
+export function faltan(lecturas, hoy, ajustes, v0) {
   let ayer = sumarDias(hoy, -1);
-  while ((ajustes.cerrado ?? []).includes(new Date(`${ayer}T12:00Z`).getUTCDay())) ayer = sumarDias(ayer, -1);
+  while ((ajustes.cerrado ?? []).includes(new Date(`${ayer}T12:00Z`).getUTCDay()) || festivo(ayer, v0)) ayer = sumarDias(ayer, -1);
   const v = [...vigentes(lecturas).values()], de = (t) => v.filter((l) => l.tipo === t), deHoy = (t) => de(t).some((l) => dia(l.cuando) === hoy);
   const del = (t, f) => de(t).some((l) => l.datos.desde === f && l.datos.hasta === f), cuenta = [], resto = [];
   const cierres = de('cierre').filter((l) => dia(l.datos.desde) === ayer).map((l) => l.datos), hechos = cierres.map((c) => turnoDe(c.desde, c.hasta, ajustes.turnos));

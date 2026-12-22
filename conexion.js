@@ -67,7 +67,7 @@ export function pintarConexion(verdad, alCambiar, alPonerAlDia) {
 // Al arrancar, si se viene del código de otro aparato o de Google. `en`: el aviso de la pantalla que se ve.
 export async function llegar(en, empezado) {
   const r = await puerta.recibir();
-  if (r !== null) { pintarEntrada(); di(en, r ? `Código recibido. ${empezado ? 'Escribe la contraseña' : 'Ahora conecta con Google'}` : 'El código no ha llegado entero. Prueba otra vez', r); }
+  if (r !== null) { pintarEntrada(); di(en, r ? `Código recibido. ${empezado ? 'Escribe la contraseña' : 'Ahora conecta con Google'}` : 'El código no ha llegado entero o es antiguo. Haz otro en el aparato que ya funciona', r); }
   const v = puerta.vuelta(); if (!v) return;
   try { await v; di(en, 'Falta un paso: escribe la contraseña para terminar', true); } catch (e) { if (!e.dicho) console.error(e); di(en, e.dicho ? e.message : 'No se ha podido terminar la conexión con Google. Prueba otra vez'); }
   pintarEntrada();

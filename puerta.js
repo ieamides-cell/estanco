@@ -18,6 +18,8 @@ const aqui = new URL('./', location.href).href, PARA = 'google|1';
 // caido: hay que volver a conectar. malo: Google no acepta el secreto; no se borra, por si fuera un fallo suyo.
 let tengo = null, caido = false, malo = false, mias = null; // mias: { maestra, llave } de la contraseña puesta
 let pase = conGoogle ? await almacen.leerAjuste('pase') ?? null : null; // el que se ha recibido de otro aparato
+let usado = null; // el número del pase con el que se ha entrado, para que no valga otra vez
+export const paseUsado = () => usado;
 let pendiente = null, llegada = null, vez = 0, renovando = null; // pendiente: lo que trajo la vuelta de Google. Solo en memoria
 export const estado = () => ({ conGoogle, puesto: hayAlmacen, dentro: !!tengo?.refresco, caido, malo, conSecreto: !!tengo?.secreto, pase: !!pase, pendiente: !!pendiente, cuenta: tengo?.cuenta ?? '', antes: tengo?.antes ?? '', familia: mias?.llave.familia ?? '' });
 
@@ -69,17 +71,19 @@ export async function abrir(maestra, llave, antes = []) {
   const vivas = [{ familia: llave.familia, maestra }, ...antes], c = await almacen.leerAjuste('google'); let ya = null, nuevo = null, fallo = '';
   // Si la contraseña cambió y no dio tiempo a guardarlo con la nueva, está cerrado con la de antes.
   if (c) for (const x of vivas) try { ya = JSON.parse(new TextDecoder().decode(await saca(x.maestra, c, PARA))); break; } catch { /* con esa no se abre */ }
-  const suya = pase && vivas.find((x) => x.familia === pase.llave.familia); if (suya) nuevo = await abrirPase(suya.maestra, pase);
+  const suya = pase && vivas.find((x) => x.familia === pase.llave.familia), abierto = suya && await abrirPase(suya.maestra, pase);
+  // Si con ese pase ya se ha entrado en este aparato, no importa que caduque mientras tanto.
+  if (abierto && (!abierto.caducado || abierto.id === usado)) { nuevo = abierto.secreto; usado = abierto.id; } else if (abierto) { fallo = 'El código de conexión ha caducado. Haz otro en un aparato conectado'; pase = null; await almacen.guardarAjuste('pase', null); }
   if (v !== vez) return '';
   mias = { maestra, llave };
   if (tengo) { const de = ya?.antes || ya?.cuenta; if (de && tengo.cuenta) tengo.antes = de !== tengo.cuenta ? de : ''; } // recién conectado con un pase
-  else if (ya) { tengo = ya; caido = false; } else if (nuevo) { tengo = {}; caido = !!c?.puesto; } else { caido = !!c?.puesto; return pendiente ? 'Para terminar la conexión falta el secreto de Google' : ''; }
+  else if (ya) { tengo = ya; caido = false; } else if (nuevo) { tengo = {}; caido = !!c?.puesto; } else { caido = !!c?.puesto; return fallo || (pendiente ? 'Para terminar la conexión falta el secreto de Google' : ''); }
   if (nuevo) { tengo.secreto = nuevo; malo = false; }
   if (pendiente && tengo.secreto) { try { await terminar(); } catch (e) { fallo = enClaro(e); } if (v !== vez) return ''; }
   await guardar(); if (pase) { pase = null; await almacen.guardarAjuste('pase', null); }
   return fallo;
 }
-export function cerrar() { vez += 1; tengo = mias = null; caido = malo = false; }
+export function cerrar() { vez += 1; tengo = mias = usado = null; caido = malo = false; }
 // Este aparato deja de estar conectado. En Google no se borra nada y los demás siguen. El secreto se queda, por si vuelve.
 export async function desconectar() { tengo = { secreto: tengo?.secreto }; caido = malo = false; hayAlmacen = false; if (tengo.secreto) await guardar(); else await almacen.guardarAjuste('google', null); }
 export async function olvidar() { cerrar(); pase = pendiente = null; if (conGoogle) { for (const k of ['google', 'pase', 'ida']) await almacen.guardarAjuste(k, null); hayAlmacen = false; } }
@@ -92,7 +96,7 @@ export async function ponerSecreto(t) {
   if (!/^[\w-]{20,100}$/.test(s)) return 'Eso no parece el secreto. Cópialo entero, sin nada más';
   tengo = { ...tengo, secreto: s }; malo = false; await guardar(); return '';
 }
-// Para que otro aparato pueda conectarse: el enlace que va en el código QR.
+// Para que otro aparato pueda conectarse: el enlace que va en el código QR. Cada vez es uno nuevo, vale un día y para un aparato.
 export const enlace = async () => `${aqui}#pase=${await hacerPase(mias.maestra, mias.llave, tengo.secreto)}`;
 // Al arrancar: si se viene de un código QR, lo guarda. true: recibido; false: no ha llegado entero; null: no se viene de ahí.
 export async function recibir() {
@@ -101,14 +105,17 @@ export async function recibir() {
   if (!p) return false;
   pase = p; await almacen.guardarAjuste('pase', p); return true;
 }
-export async function tirarPase() { pase = pendiente = tengo = null; await almacen.guardarAjuste('pase', null); }
-// Sin nada abierto todavía: con la contraseña abre el pase y termina la conexión. false si esa contraseña no lo abre.
+// El pase no vale: este aparato vuelve a estar como antes de recibirlo.
+export async function rechazarPase() { await tirarPase(); caido = malo = false; hayAlmacen = false; }
+export async function tirarPase() { pase = pendiente = tengo = usado = null; await almacen.guardarAjuste('pase', null); }
+// Sin nada abierto todavía: con la contraseña abre el pase y termina la conexión. Devuelve 'bien', 'caducado' o 'no' si esa contraseña no lo abre.
 export async function entrarConPase(clave) {
-  await llegando(); const m = pase && await abrirLlave(clave, pase.llave), secreto = m && await abrirPase(m, pase);
-  if (!secreto) return false;
-  tengo = { ...tengo, secreto };
+  await llegando(); const m = pase && await abrirLlave(clave, pase.llave), p = m && await abrirPase(m, pase);
+  if (!p) return 'no';
+  if (p.caducado) return 'caducado';
+  tengo = { ...tengo, secreto: p.secreto }; usado = p.id;
   if (pendiente) await terminar();
-  return true;
+  return 'bien';
 }
 
 // ---- El almacén de ensayo. Una caja ilegible no impide leer las demás: se devuelve como null.

@@ -19,6 +19,9 @@ button:disabled { opacity: .5; }
 .grande p { margin: 0; }
 #titulo { color: var(--gris); }
 #cifra { font-size: 34px; font-weight: 700; line-height: 1.2; }
+#segun { margin: 8px 0 4px; padding: 0; list-style: none; font-size: 15px; }
+#segun .linea { padding: 5px 0; }
+#segun .linea > span:last-child { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 #sin, .nota, .estado { color: var(--gris); font-size: 15px; }
 .estado { margin: 0 0 14px; }
 .aviso { min-height: 1.4em; margin: 8px 0 0; color: var(--rojo); font-size: 15px; }
