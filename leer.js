@@ -1,0 +1,96 @@
+// Abre los archivos por dentro sin nada instalado: Excel, PDF de Strator y CSV. Salen filas de textos.
+const texto1252 = (b) => new TextDecoder('windows-1252').decode(b); // una letra por byte: las posiciones coinciden
+const texto8 = (b) => new TextDecoder().decode(b);
+
+async function inflar(bytes, modo) {
+  const lector = new Blob([bytes]).stream().pipeThrough(new DecompressionStream(modo)).getReader(), trozos = [];
+  try {
+    for (let r = await lector.read(); !r.done; r = await lector.read()) trozos.push(r.value);
+  } catch (e) { if (!trozos.length) throw e; } // sobra algo al final: vale lo ya leído
+  return new Uint8Array(await new Blob(trozos).arrayBuffer());
+}
+
+export const empieza = (bytes, letras) => texto1252(bytes.subarray(0, letras.length)) === letras;
+
+// ---- Excel: un zip con hojas en XML
+function indiceZip(bytes) {
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), piezas = new Map();
+  let fin = bytes.length - 22;
+  while (fin >= 0 && v.getUint32(fin, true) !== 0x06054b50) fin -= 1;
+  if (fin < 0) throw new Error('zip sin índice');
+  let p = v.getUint32(fin + 16, true);
+  for (let i = v.getUint16(fin + 10, true); i > 0; i -= 1) {
+    const nombre = v.getUint16(p + 28, true), extra = v.getUint16(p + 30, true), nota = v.getUint16(p + 32, true);
+    piezas.set(texto8(bytes.subarray(p + 46, p + 46 + nombre)), { modo: v.getUint16(p + 10, true), largo: v.getUint32(p + 20, true), en: v.getUint32(p + 42, true) });
+    p += 46 + nombre + extra + nota;
+  }
+  return { piezas, sacar: async ({ modo, largo, en }) => {
+    const desde = en + 30 + v.getUint16(en + 26, true) + v.getUint16(en + 28, true), b = bytes.subarray(desde, desde + largo);
+    return texto8(modo === 0 ? b : await inflar(b, 'deflate-raw'));
+  } };
+}
+
+const columna = (ref) => [...ref.match(/^[A-Z]+/)[0]].reduce((n, l) => n * 26 + l.charCodeAt(0) - 64, 0) - 1;
+
+export async function excel(bytes, cual = 0) {
+  const { piezas, sacar } = indiceZip(bytes);
+  const primera = [...piezas.keys()].filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/.test(n)).sort((a, b) => a.length - b.length || a.localeCompare(b))[cual];
+  if (!primera) return null;
+  const xml = async (n) => new DOMParser().parseFromString(await sacar(piezas.get(n)), 'application/xml');
+  const todos = (x, n) => [...x.getElementsByTagNameNS('*', n)], junto = (x) => todos(x, 't').map((t) => t.textContent).join('');
+  const comunes = piezas.has('xl/sharedStrings.xml') ? todos(await xml('xl/sharedStrings.xml'), 'si').map(junto) : [];
+  const filas = todos(await xml(primera), 'row').map((f) => {
+    const fila = [];
+    for (const c of todos(f, 'c')) {
+      const v = todos(c, 'v')[0]?.textContent ?? '', t = c.getAttribute('t');
+      fila[columna(c.getAttribute('r'))] = t === 's' ? comunes[+v] : t === 'inlineStr' ? junto(c) : v;
+    }
+    return Array.from(fila, (x) => (x ?? '').trim());
+  });
+  const creado = piezas.has('docProps/core.xml') ? todos(await xml('docProps/core.xml'), 'created')[0]?.textContent : null;
+  return { filas, creado: creado ? new Date(creado) : null };
+}
+
+// ---- PDF de Strator: cada página es un bloque comprimido con textos sueltos y su posición
+const TROZO = /(-?[\d.]+) (-?[\d.]+) T[dD]|(?:-?[\d.]+ ){4}(-?[\d.]+) (-?[\d.]+) Tm|\(((?:\\[\s\S]|[^\\()])*)\)\s*Tj|\[((?:\((?:\\[\s\S]|[^\\()])*\)|[^\]])*)\]\s*TJ|\bBT\b/g;
+const limpio = (s) => s.replace(/\\(\d{3}|[\s\S])/g, (_, c) => (c.length === 3 ? texto1252(Uint8Array.of(parseInt(c, 8))) : c));
+
+function lineas(pagina) {
+  const filas = new Map(); let x = 0, y = 0;
+  for (const m of pagina.matchAll(TROZO)) {
+    if (m[0] === 'BT') { x = 0; y = 0; continue; }
+    if (m[1] != null) { x += +m[1]; y += +m[2]; continue; }
+    if (m[3] != null) { x = +m[3]; y = +m[4]; continue; }
+    const t = limpio(m[5] ?? [...m[6].matchAll(/\(((?:\\[\s\S]|[^\\()])*)\)/g)].map((k) => k[1]).join('')).trim(), fila = Math.round(y);
+    if (!filas.has(fila)) filas.set(fila, []);
+    if (t) filas.get(fila).push([x, t]);
+  }
+  return [...filas].sort((a, b) => b[0] - a[0]).map(([, f]) => { f.sort((a, b) => a[0] - b[0]); return Object.assign(f.map(([, t]) => t), { x: f.map(([x]) => Math.round(x)) }); }).filter((f) => f.length);
+}
+// Una página a varias columnas, leída columna a columna, como se lee en papel.
+export function enColumnas(filas) {
+  const c = new Map();
+  for (const f of filas) f.forEach((t, i) => { if (!c.has(f.x[i])) c.set(f.x[i], []); c.get(f.x[i]).push(t); });
+  return [...c].sort((a, b) => a[0] - b[0]).flatMap(([, ts]) => ts);
+}
+
+// Da las páginas de una en una, para no leer entero un PDF que no interesa.
+export async function* paginasPdf(bytes) {
+  const todo = texto1252(bytes);
+  for (let i = todo.indexOf('stream'); i >= 0; i = todo.indexOf('stream', i)) {
+    const cabeza = todo.slice(Math.max(0, i - 300), i).split('obj').at(-1);
+    const desde = i + (todo[i + 6] === '\r' ? 8 : 7), dicho = cabeza.match(/\/Length (\d+)(?! \d+ R)/);
+    const hasta = dicho ? desde + +dicho[1] : todo.indexOf('endstream', desde);
+    if (hasta < desde) return;
+    i = Math.max(todo.indexOf('endstream', hasta), desde) + 9;
+    if (!cabeza.includes('/FlateDecode') || /\/(Image|XRef|ObjStm|FontFile)|\/Length1 /.test(cabeza)) continue;
+    const pagina = await inflar(bytes.subarray(desde, hasta), 'deflate').then(texto1252, () => '');
+    if (/\bBT\b/.test(pagina)) yield lineas(pagina);
+  }
+}
+
+// ---- CSV con punto y coma
+export function csv(bytes) {
+  let t; try { t = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { t = texto1252(bytes); }
+  return t.split(/\r?\n/).filter(Boolean).map((l) => [...l.matchAll(/("(?:[^"]|"")*"|[^;]*)(?:;|$)/g)].slice(0, l.split(';').length).map((m) => m[1].replace(/^"|"$/g, '').replace(/""/g, '"').trim()));
+}

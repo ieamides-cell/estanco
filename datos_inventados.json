@@ -1,0 +1,28 @@
+[{
+"ahora":"2026-12-22T09:42",
+"ajustes":{"turnos":[{"nombre":"mañana","cierra":"14:30"},{"nombre":"tarde","cierra":"21:00"}]},
+"saca":{"pago":"2026-12-23","oficial":null,"lineas":[{"texto":"Mercancía","importe":990000,"estado":"factura del 22/12"},{"texto":"Recargas cobradas para Logista","importe":10000,"estado":"estimada"}]},
+"recuento":{"cuando":"2026-12-21T09:00","importe":600000},
+"turnos":[{"dia":"2026-12-21","turno":"mañana","efectivo":50000,"tarjeta":0,"estado":"calculada (caja)"},{"dia":"2026-12-21","turno":"tarde","efectivo":70000,"tarjeta":0,"estado":"contada"}],
+"entradas":[],
+"pagos":[{"texto":"Recibo del 23/12","importe":5000,"vence":"2026-12-23","con":"aparte","conQue":"la caja de esa mañana"}],
+"cambio":{"importe":20000,"fecha":"2026-12-22"},
+"huchas":[{"maquina":"Bar Uno","importe":25000,"cuando":"2026-12-22T08:30"},{"maquina":"Bar Dos","importe":15000,"cuando":"2026-12-22T08:30"}],
+"recogidas":[],
+"bancos":[{"texto":"Banco","importe":10000,"cuando":"2026-12-22T09:00"}],
+"prevision":{"origen":"motor","hecha":"2026-12-22","tienda":[{"dia":"2026-12-22","turno":"mañana","normal":70000,"poco":55000},{"dia":"2026-12-22","turno":"tarde","normal":60000,"poco":50000}],"maquinas":[]}
+},{
+"ahora":"2027-01-04T10:00",
+"ajustes":{"turnos":[{"nombre":"mañana","cierra":"14:30"},{"nombre":"tarde","cierra":"21:00"}]},
+"saca":{"pago":"2027-01-08","oficial":{"importe":801500,"estado":"factura del 4/1"},"lineas":[{"texto":"Mercancía","importe":790000,"estado":"pedido del 30/12"},{"texto":"Recargas cobradas para Logista","importe":10000,"estado":"estimada"}]},
+"recuento":{"cuando":"2027-01-02T14:45","importe":300000},
+"turnos":[{"dia":"2027-01-02","turno":"mañana","efectivo":40000,"tarjeta":5000,"estado":"contada"},{"dia":"2027-01-02","turno":"tarde","efectivo":60000,"tarjeta":8000,"estado":"calculada (caja)"}],
+"entradas":[{"cuando":"2027-01-03T12:00","texto":"Préstamo recibido","importe":50000,"estado":"contada","en":"caja"}],
+"pagos":[{"texto":"Alquiler","importe":45000,"vence":"2027-01-05","con":"cuenta"},{"texto":"Seguro","importe":12000,"vence":"2027-01-07"},{"texto":"Devolver el préstamo","importe":50000,"vence":"2027-01-20","con":"cuenta"},{"texto":"Luz","importe":9000,"vence":"2027-01-03","pagado":"2027-01-03T10:00","de":"banco","con":"cuenta"},{"texto":"Proveedor","importe":7000,"vence":"2027-01-03","pagado":"2027-01-03T11:00","de":"caja","con":"cuenta"}],
+"cambio":{"importe":20000,"fecha":"2026-12-22"},
+"huchas":[{"maquina":"Bar Uno","importe":25000,"cuando":"2027-01-04T08:30"},{"maquina":"Bar Dos","importe":15000,"cuando":"2027-01-04T08:30"}],
+"recogidas":[{"maquina":"Bar Uno","cuando":"2027-01-07T11:00","importe":null}],
+"bancos":[{"texto":"Banco","importe":30000,"cuando":"2027-01-04T09:00"}],
+"prevision":{"origen":"tabla","hecha":"2026-12-01","tienda":[{"dia":"2027-01-03","cerrado":true},{"dia":"2027-01-04","normal":130000,"poco":100000},{"dia":"2027-01-05","normal":140000,"poco":110000},{"dia":"2027-01-06","cerrado":true},{"dia":"2027-01-07","normal":120000,"poco":90000}],
+"maquinas":[{"maquina":"Bar Uno","dia":"2027-01-05","normal":10000,"poco":8000},{"maquina":"Bar Uno","dia":"2027-01-06","normal":12000,"poco":9000},{"maquina":"Bar Uno","dia":"2027-01-07","normal":99900,"poco":99900}]}
+}]

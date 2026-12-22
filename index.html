@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://www.googleapis.com https://oauth2.googleapis.com; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#14532d">
+<title>Estanco</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icono-192.png">
+<link rel="apple-touch-icon" href="icono-192.png">
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+<p class="cinta" id="cinta">PRUEBA</p>
+
+<main id="inicio" hidden>
+  <h1>Estanco</h1>
+  <form id="formUnir" data-aviso="avisoUnir">
+    <h2>Ya la uso en otro aparato</h2>
+    <p id="diceUnir" class="nota"></p>
+    <div id="unirClave">
+      <label for="claveUnir">Contraseña</label>
+      <input id="claveUnir" type="password" autocomplete="current-password" required>
+      <button type="submit">Entrar</button>
+    </div>
+    <button id="conectarUnir" type="button" hidden>Conectar con Google</button>
+    <button id="dejarPase" type="button" class="suave" hidden>No quiero conectarlo</button>
+    <p id="avisoUnir" class="aviso" role="status"></p>
+  </form>
+  <form id="formNueva" data-aviso="avisoNueva">
+    <h2>Es la primera vez</h2>
+    <label for="claveNueva">Inventa una contraseña</label>
+    <input id="claveNueva" type="password" autocomplete="new-password" required>
+    <label for="claveOtra">Repítela</label>
+    <input id="claveOtra" type="password" autocomplete="new-password" required>
+    <button type="submit" class="suave">Empezar</button>
+    <p id="avisoNueva" class="aviso" role="status"></p>
+    <p class="nota">Apúntala en papel. Si se pierde, nadie puede abrir los datos.</p>
+  </form>
+  <form id="formRecuperar" data-aviso="avisoRecuperar">
+    <h2>Tengo una copia en un pincho</h2>
+    <label for="archivoCopia">El archivo de la copia</label>
+    <input id="archivoCopia" type="file" required>
+    <label for="claveCopia">La contraseña que había cuando se hizo</label>
+    <input id="claveCopia" type="password" autocomplete="current-password" required>
+    <button type="submit" class="suave">Recuperar los datos</button>
+    <p id="avisoRecuperar" class="aviso" role="status"></p>
+  </form>
+</main>
+
+<main id="bloqueo" hidden>
+  <h1>Estanco</h1>
+  <form id="formAbrir" data-aviso="avisoAbrir">
+    <label for="claveAbrir">Contraseña</label>
+    <input id="claveAbrir" type="password" autocomplete="current-password" required>
+    <button type="submit">Abrir</button>
+    <button id="conectarAbrir" type="button" class="suave" hidden>Conectar con Google</button>
+    <p id="avisoAbrir" class="aviso" role="status"></p>
+  </form>
+</main>
+
+<main id="principal" hidden>
+  <section class="grande">
+    <p id="titulo"></p>
+    <p id="cifra"></p>
+    <p id="cifra2"></p>
+    <p id="sin"></p>
+    <button id="ponerFalta" type="button" hidden>Poner lo que falta</button>
+    <p id="recuperado" class="aviso bien" role="status"></p>
+    <p class="nota"><span id="fecha"></span> · <span id="estado" role="status"></span></p>
+  </section>
+  <form id="formCambiada" data-aviso="avisoCambiada" hidden>
+    <h2>La contraseña ha cambiado</h2>
+    <p class="nota" id="diceCambiada"></p>
+    <label for="claveCambiada">Contraseña nueva</label>
+    <input id="claveCambiada" type="password" autocomplete="current-password" required>
+    <button type="submit">Seguir con la nueva</button>
+    <p id="avisoCambiada" class="aviso" role="status"></p>
+  </form>
+  <ul id="avisos" hidden></ul>
+  <form id="formApunte" data-aviso="avisoApunte" hidden>
+    <details>
+      <summary>Apuntar la caja de un turno</summary>
+      <div class="dos">
+        <div><label for="turno">Turno</label><select id="turno"></select></div>
+        <div><label for="importe">Efectivo contado</label>
+          <input id="importe" inputmode="decimal" autocomplete="off" placeholder="640,50" required></div>
+      </div>
+      <label for="quien">Quién lo apunta</label>
+      <input id="quien" autocomplete="off" required>
+      <fieldset id="cajaMotivo" class="cual" hidden></fieldset>
+      <button type="submit">Guardar</button>
+      <p id="avisoApunte" class="aviso" role="status"></p>
+    </details>
+  </form>
+  <section class="hoja" id="mano" hidden>
+    <details id="detalleMano">
+      <summary>Poner datos a mano<small id="resumenMano" class="duda"></small></summary>
+      <label for="quienMano">Quién lo apunta</label>
+      <input id="quienMano" autocomplete="off">
+      <p id="avisoMano" class="aviso" role="status"></p>
+      <div id="filasMano"></div>
+    </details>
+  </section>
+  <section class="hoja" id="entrada" hidden>
+    <details>
+      <summary>Meter los archivos de la mañana</summary>
+      <label class="zona" for="archivos">Toca para elegirlos, todos juntos.<br>En el ordenador también puedes soltarlos aquí.</label>
+      <input id="archivos" type="file" multiple>
+      <p id="avisoEntrada" class="aviso" role="status"></p>
+      <button id="empezar" type="button" class="suave" hidden>Quitar el ejemplo y empezar con mis datos</button>
+    </details>
+    <details id="faltan" hidden>
+      <summary id="faltanTitulo"></summary>
+      <ul id="faltanCuenta"></ul>
+      <p class="nota" id="faltanNota">Sin estos, la cuenta de la saca sale igual:</p>
+      <ul id="faltanResto" class="nota"></ul>
+    </details>
+    <details id="vistos" hidden>
+      <summary>Qué ha pasado con cada archivo</summary>
+      <ul id="leidos"></ul>
+    </details>
+  </section>
+  <section id="lineas"></section>
+  <section class="hoja" id="conexion" hidden>
+    <details>
+      <summary>Conexión con los demás aparatos<small id="resumenConexion" class="duda"></small></summary>
+      <p id="diceConexion"></p>
+      <div id="ponSecreto" hidden>
+        <label for="secreto">Secreto de Google</label>
+        <input id="secreto" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <p id="diceSecreto" class="nota"></p>
+      </div>
+      <button id="conectar" type="button">Conectar con Google</button>
+      <button id="anadir" type="button">Añadir otro aparato</button>
+      <div id="codigo" hidden>
+        <canvas id="dibujo" role="img" aria-label="Código QR para el otro aparato"></canvas>
+        <ol>
+          <li>Lee este código con la cámara del otro aparato y abre lo que salga.</li>
+          <li>Allí, pulsa «Conectar con Google» y entra en la cuenta de las cajas.</li>
+          <li>Escribe la contraseña de la aplicación.</li>
+        </ol>
+        <p class="nota">Si no tiene cámara, copia el enlace y ábrelo allí. Sin la contraseña de la aplicación, ni el código ni el enlace sirven.</p>
+        <button id="copiarEnlace" type="button" class="suave">Copiar el enlace</button>
+        <p id="avisoCodigo" class="aviso" role="status"></p>
+      </div>
+      <p class="nota">En Google solo se guardan cajas cerradas con la contraseña. La aplicación no puede ver nada más de esa cuenta.</p>
+      <button id="desconectar" type="button" class="suave">Desconectar este aparato</button>
+      <p id="avisoConexion" class="aviso" role="status"></p>
+    </details>
+  </section>
+  <section class="hoja" id="aparatos">
+    <details>
+      <summary>Aparatos y contraseña<small id="resumenAparatos" class="duda"></small></summary>
+      <ul id="listaAparatos" class="puestos"></ul>
+      <form id="formNombre" class="dentro" data-aviso="avisoAparatos">
+        <label for="nombreAparato">Nombre de este aparato</label>
+        <input id="nombreAparato" autocomplete="off" maxlength="40" required>
+        <button type="submit" class="suave">Guardar el nombre</button>
+      </form>
+      <p id="avisoAparatos" class="aviso" role="status"></p>
+      <div id="sitioAparatos"></div>
+    </details>
+  </section>
+  <section class="hoja" id="respaldo">
+    <details>
+      <summary>Copia de seguridad y Excel<small id="resumenCopia" class="duda"></small></summary>
+      <p id="diceCopia"></p>
+      <button id="hacerCopia" type="button">Guardar una copia</button>
+      <p class="nota">Pon antes el pincho y elígelo al guardar. El archivo va cerrado: solo se abre con la contraseña de ahora. No lleva los archivos originales de Strator, las máquinas y el banco, solo sus cifras.</p>
+      <button id="comprobarCopia" type="button" class="suave">Comprobar una copia</button>
+      <input id="archivoComprobar" type="file" hidden>
+      <button id="sacarExcel" type="button" class="suave">Sacar los datos a Excel</button>
+      <p class="nota">El Excel no lleva contraseña: lo puede leer quien tenga el archivo. Lo que cambies en él no vuelve aquí.</p>
+      <p id="avisoCopia" class="aviso" role="status"></p>
+    </details>
+  </section>
+  <p id="cuantos" class="nota"></p>
+  <div class="dos">
+    <button id="actualizar" type="button" class="suave">Poner al día</button>
+    <button id="cerrar" type="button" class="suave">Cerrar con llave</button>
+  </div>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,69 @@
+// Las cajas cerradas en Google Drive. Sin pantalla. Con este permiso solo se ven los archivos que ha creado la aplicación.
+const API = 'https://www.googleapis.com/drive/v3/files', SUBIR = 'https://www.googleapis.com/upload/drive/v3/files', QUIEN = 'https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)';
+const CARPETA = 'ESTANCO CAJAS (no tocar)', DE_CARPETA = 'application/vnd.google-apps.folder', NOMBRE = /^(caja_[\w-]{8,40}|copia_[\w-]{8,40}\.[\w-]{8,40})\.json$/;
+const RECIEN = 300000; // lo recién creado puede tardar en salir en la lista de Google
+const huella = async (t) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))].map((x) => x.toString(16).padStart(2, '0')).join('');
+const dicho = (que) => Object.assign(new Error(que), { dicho: true });
+
+// acceso(otro): da el permiso corto; con `otro`, uno nuevo. conocidas(): las cajas que ya hay en el aparato, para no bajarlas otra vez.
+export function abrirDrive({ acceso, conocidas, pausa = 1000 }) {
+  let vistos = null; const recientes = new Map(); // nombre -> archivo
+
+  async function pide(url, o = {}) {
+    for (let n = 0, renovado = false; ; n += 1) {
+      const r = await fetch(url, { ...o, cache: 'no-store', headers: { ...o.headers, Authorization: `Bearer ${await acceso()}` }, signal: AbortSignal.timeout(60000) });
+      if (r.ok) return r;
+      const motivo = (await r.json().catch(() => null))?.error?.errors?.[0]?.reason ?? '';
+      if (r.status === 401 && !renovado) { renovado = true; await acceso(true); continue; }
+      if (n < 3 && (r.status === 429 || r.status >= 500 || /rateLimit/i.test(motivo))) { await new Promise((ok) => { setTimeout(ok, pausa * 2 ** n * (1 + Math.random() / 2)); }); continue; }
+      if (/storageQuota/i.test(motivo)) throw dicho('El Drive donde se guardan las cajas está lleno. Lo apuntado sigue en este aparato');
+      if (motivo === 'accessNotConfigured') throw dicho('Falta activar Google Drive en la consola de Google');
+      throw Object.assign(new Error(`Drive: ${r.status} ${motivo}`), { estado: r.status });
+    }
+  }
+  // Todas las páginas, lo más nuevo primero.
+  async function lista(q) {
+    const todos = []; let pagina = '';
+    do {
+      const d = await (await pide(`${API}?${new URLSearchParams({ q, orderBy: 'modifiedTime desc', pageSize: 200, fields: 'nextPageToken,files(id,name,sha256Checksum)', ...(pagina && { pageToken: pagina }) })}`)).json();
+      todos.push(...d.files); pagina = d.nextPageToken;
+    } while (pagina);
+    return todos;
+  }
+  async function carpeta() {
+    const [ya] = await lista(`name = '${CARPETA}' and mimeType = '${DE_CARPETA}' and trashed = false`);
+    return (ya ?? await (await pide(`${API}?fields=id`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: CARPETA, mimeType: DE_CARPETA }) })).json()).id;
+  }
+  async function mira() {
+    const todos = (await lista("mimeType = 'application/json' and trashed = false")).filter((f) => NOMBRE.test(f.name));
+    for (const f of todos) recientes.delete(f.name); // ya ha salido: si luego falta, es que lo han quitado
+    vistos = new Map([...recientes].filter(([, r]) => Date.now() - r.cuando < RECIEN).map(([n, r]) => [n, r.f]));
+    for (const f of [...todos].reverse()) vistos.set(f.name, f);
+    return todos;
+  }
+
+  async function traer() {
+    const aqui = new Map(await Promise.all((await conocidas()).map(async (c) => [await huella(JSON.stringify(c)), c])));
+    return (await Promise.all((await mira()).map(async (f) => {
+      const de = { duenno: f.name.replace(/^(caja|copia)_/, '').split('.')[0], suya: f.name.startsWith('caja_') };
+      if (aqui.has(f.sha256Checksum)) return { ...de, caja: aqui.get(f.sha256Checksum) };
+      let r; try { r = await pide(`${API}/${f.id}?alt=media`); } catch (e) { if (e.estado === 404) return null; throw e; } // se ha borrado entretanto
+      const t = await r.text();
+      try { return { ...de, caja: JSON.parse(t) }; } catch { return { ...de, caja: null }; }
+    }))).filter(Boolean);
+  }
+  // El archivo aparece entero o no aparece: se pide sitio y después se manda de una vez.
+  async function poner(nombre, caja) {
+    if (!vistos) await mira();
+    const cuerpo = JSON.stringify(caja), h = await huella(cuerpo), ya = vistos.get(nombre);
+    if (ya?.sha256Checksum === h) return;
+    const sitio = await pide(`${SUBIR}${ya ? `/${ya.id}` : ''}?uploadType=resumable&fields=id,name,sha256Checksum`, { method: ya ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': 'application/json' },
+      body: JSON.stringify(ya ? {} : { name: nombre, mimeType: 'application/json', parents: [await carpeta()] }) });
+    const r = await fetch(sitio.headers.get('Location'), { method: 'PUT', body: cuerpo, headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(180000) });
+    if (!r.ok) throw new Error(`Drive: no se ha subido ${r.status}`);
+    const f = await r.json(); if (f.sha256Checksum && f.sha256Checksum !== h) throw new Error('Drive: ha llegado cambiada');
+    f.name = nombre; f.sha256Checksum = h; vistos.set(nombre, f); if (!ya) recientes.set(nombre, { f, cuando: Date.now() });
+  }
+  return { traer, llevar: (caja) => poner(`caja_${caja.aparato}.json`, caja), dejarCopia: (caja, yo) => poner(`copia_${caja.aparato}.${yo}.json`, caja),
+    cuenta: async () => (await (await pide(QUIEN)).json()).user?.emailAddress ?? '' };
+}

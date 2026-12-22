@@ -1,0 +1,221 @@
+// La cuenta de la saca. Reglas en REGLAS.md. Sin pantalla ni almacén: entran datos y salen líneas.
+import { euros, dia, sumarDias, diasEntre, corta } from './dinero.js';
+
+const DIAS_TABLA = 28;
+
+// Junta lo apuntado desde los aparatos. El mismo cierre dos veces cuenta una.
+// Dos importes distintos para el mismo turno: no se elige, queda como duda.
+export function juntar(apuntes) {
+  const unicos = new Map(apuntes.map((a) => [a.id, a]));
+  const corregidos = new Set([...unicos.values()].flatMap((a) => a.corrige || []));
+  const turnos = new Map();
+  for (const a of unicos.values()) {
+    if (corregidos.has(a.id) || a.vale === false) continue; // `vale: false`: se contó antes que otro. Se guarda, pero no cuenta
+    const clave = `${a.dia}|${a.turno}`;
+    if (!turnos.has(clave)) turnos.set(clave, []);
+    turnos.get(clave).push(a);
+  }
+  return new Map([...turnos].map(([clave, lista]) => {
+    const importes = [...new Set(lista.map((a) => a.importe))];
+    return [clave, { importe: importes.length === 1 ? importes[0] : null, importes, apuntes: lista }];
+  }));
+}
+
+export function calcular(d, apuntes = []) {
+  const lineas = [], avisos = [...(d.avisos ?? [])], incompleta = [];
+  const pon = (grupo, texto, normal, estado, mas = {}) => lineas.push({ grupo, texto, normal, poco: normal, estado, ...mas });
+  const ahora = d.ahora, saca = d.saca ?? { lineas: [] }, bancos = d.bancos ?? [];
+  // Sin fecha de saca o sin recuento se enseña lo que hay y se dice qué falta: nunca se inventa.
+  const pago = !saca.pago ? sumarDias(dia(ahora), 1) : dia(saca.pago) < dia(ahora) ? dia(ahora) : dia(saca.pago);
+  // Sin recuento solo se mira desde el último día con cierre: los días antiguos se meten para la previsión.
+  const recuento = d.recuento ?? { cuando: (d.turnos ?? []).map((t) => t.dia).sort().at(-1) ?? dia(ahora), importe: null };
+  const cierre = (f, t) => `${f}T${d.ajustes.turnos.find((x) => x.nombre === t).cierra}`;
+  if (!d.saca) incompleta.push('Cuánto es la saca y qué día');
+
+  // Qué hay que pagar a Logista (R4)
+  const suma = saca.lineas.reduce((s, l) => (s === null || l.importe == null ? null : s + l.importe), 0);
+  if (saca.oficial) {
+    pon('pagar', 'Total de Logista', saca.oficial.importe, saca.oficial.estado, { partes: saca.lineas.map((l) => ({ texto: l.texto, normal: l.importe, estado: l.estado })) });
+    const dif = suma === null ? 0 : saca.oficial.importe - suma;
+    if (dif) avisos.push(`El total de Logista es ${euros(Math.abs(dif))} ${dif > 0 ? 'más' : 'menos'} que la suma de sus líneas`);
+  } else {
+    for (const l of saca.lineas) {
+      pon('pagar', l.texto, l.importe, l.estado);
+      if (l.importe == null) incompleta.push(l.texto);
+    }
+  }
+
+  // Recuento (R1c): solo se suma lo posterior
+  if (recuento.importe == null) incompleta.push('Recuento');
+  pon('hay', d.recuento ? `Recuento del ${corta(recuento.cuando)}` : 'Recuento', recuento.importe, d.recuento ? 'contada' : '');
+
+  // Al pagar la saca sale mucho dinero de golpe: hasta contar otra vez no se sabe cuánto queda.
+  if (d.pagada && d.recuento && d.recuento.cuando <= d.pagada) incompleta.push(`Un recuento después de pagar la saca del ${corta(d.pagada)}`);
+  // Qué parte de un turno ya está en el recuento: los turnos cerrados al contar, y lo vendido hasta entonces del que estaba abierto.
+  const diaR = dia(recuento.cuando), orden = (t) => d.ajustes.turnos.findIndex((x) => x.nombre === t);
+  const dentro = (f, t) => (recuento.cerrados == null ? cierre(f, t) <= recuento.cuando : f < diaR || (f === diaR && orden(t) < recuento.cerrados));
+  const antes = (f, t) => (recuento.abierta && f === diaR && orden(t) === recuento.cerrados ? recuento.vendido ?? null : 0), MITAD = 'el recuento se hizo a mitad de ese turno';
+
+  // Pagos (R1, R5). Lo pagado resta solo si es posterior a la foto del sitio de donde salió.
+  const foto = (sitio) => (sitio === 'banco' ? bancos.map((b) => b.cuando).sort()[0] ?? '' : recuento.cuando);
+  for (const p of d.pagos || []) {
+    if (p.pagado) {
+      if (p.con === 'aparte' || p.pagado <= foto(p.de)) continue;
+      if (p.importe == null) incompleta.push(p.texto);
+      pon('hay', `Pagado: ${p.texto}`, p.importe == null ? null : -p.importe, `pagado el ${corta(p.pagado)}`, { extra: p.de === 'banco' });
+      continue;
+    }
+    if (p.con === 'aparte') { pon('aparte', p.texto, p.importe, `se paga con ${p.conQue}`); continue; }
+    if (!p.vence) { pon('aparte', p.texto, p.importe, 'sin fecha: no está restado'); avisos.push(`${p.texto}: falta la fecha de pago`); continue; }
+    if (dia(p.vence) > pago) continue;
+    const vencido = dia(p.vence) < dia(ahora);
+    pon('antes', p.texto, p.importe, `${vencido ? 'venció' : 'vence'} el ${corta(p.vence)}${vencido ? ', sin confirmar' : ''}`);
+    if (p.importe == null) incompleta.push(p.texto);
+    if (!p.con) avisos.push(`${p.texto}: no dice con qué dinero se paga. Se resta por prudencia`);
+  }
+
+  // Entradas posteriores (R1c, R1b)
+  for (const e of d.entradas || []) {
+    if (e.cuando > foto(e.en)) pon('hay', e.texto, e.importe, e.estado, { extra: e.en === 'banco' });
+  }
+
+  // Salidas de la caja (S7, S8): el cierre ya las trae restadas. Solo vuelve lo guardado; lo que no se sabe se enseña y no se cuenta.
+  const salidas = (d.movs ?? []).filter((m) => m.cuando > recuento.cuando), dudosas = salidas.filter((m) => !m.clase);
+  for (const m of salidas.filter((x) => x.clase === 'guardado')) pon('hay', `Guardado el ${corta(m.cuando)}: ${m.texto}`, -m.importe, 'salió de la caja, pero sigue estando');
+  for (const m of dudosas) pon('aparte', `Salida del ${corta(m.cuando)} sin explicar: ${m.texto}`, -m.importe, 'no está contada');
+  if (dudosas.length) avisos.push(`${dudosas.length === 1 ? 'Hay una salida' : `Hay ${dudosas.length} salidas`} de la caja sin explicar: ${euros(-dudosas.reduce((q, m) => q + m.importe, 0))}. Di qué fue en «Salidas de la caja»`);
+
+  // Cajas de la tienda: lo contado manda sobre lo calculado, y lo real sobre lo previsto (R1a, R6)
+  const contados = juntar(apuntes), previstas = [], sinContar = new Map(); // día -> efectivo de los turnos sin contar
+  const prev = d.prevision;
+  const deMas = (s) => (s.otros ?? []).reduce((q, o) => q + o.importe, 0), quienes = (c) => `contada · ${[...new Set(c.apuntes.map((a) => a.quien))].join(' y ')}`;
+  const explica = (s) => (s.otros?.length ? { partes: [{ texto: 'Vendido en efectivo', normal: s.efectivo - deMas(s) }, ...s.otros.map((o) => ({ texto: o.texto, normal: o.importe }))] } : {});
+  const dosCifras = (f, t, c) => `Caja del ${corta(f)}, ${t}: hay dos cifras distintas, ${c.apuntes.map((a) => `${euros(a.importe)} (${a.quien})`).join(' y ')}. Vuelve a apuntarla y di cuál vale`;
+  const sabido = (f, t, a) => { if (a === null) incompleta.push(`Cuánto marcaba Strator al hacer el recuento del ${corta(f)}`); return a; };
+  const ponContada = (f, t, c, dice = '') => { const a = sabido(f, t, antes(f, t)); pon('hay', `Caja del ${corta(f)}, ${t}`, a === null ? null : c.importe - a, a === null ? MITAD : quienes(c) + dice + yaEstaba(a)); };
+  const yaEstaba = (a) => (a ? ` · menos ${euros(a)} que ya estaban en el recuento` : '');
+  // Un día con un solo cierre para mañana y tarde: lo contado va primero y el cierre pone el resto.
+  const cajaDelDia = (f, s) => {
+    const nombres = d.ajustes.turnos.map((t) => t.nombre), ya = nombres.map((t) => [t, contados.get(`${f}|${t}`)]).filter(([, c]) => c);
+    if (dentro(f, nombres.at(-1))) return;
+    for (const [t, c] of ya) {
+      if (dentro(f, t)) continue;
+      if (c.importe === null) avisos.push(dosCifras(f, t, c));
+      else ponContada(f, t, c);
+    }
+    const contado = ya.filter(([, c]) => c.importe !== null), falta = nombres.filter((t) => !contado.some(([x]) => x === t));
+    if (s.tarjeta && cierre(f, nombres.at(-1)) > foto('banco')) pon('aparte', `Tarjeta del ${corta(f)}`, s.tarjeta, 'llegará por el banco');
+    if (!falta.length) return;
+    // Con el recuento hecho a mitad del día no se sabe qué parte es posterior, salvo que la anterior esté contada
+    // o se apuntara lo que marcaba Strator al contar: es todo lo vendido ese día hasta entonces.
+    const medio = falta.find((t) => antes(f, t) !== 0), marcaba = medio ? antes(f, medio) : 0;
+    const partida = marcaba === null || (!marcaba && falta.some((t) => dentro(f, t))), sabe = s.efectivo != null && !partida;
+    if (!sabe) incompleta.push(`Caja del ${corta(f)}`);
+    const resto = sabe ? s.efectivo - contado.filter(([t]) => !marcaba || !dentro(f, t)).reduce((q, [, c]) => q + c.importe, 0) - marcaba : null;
+    if (sabe) sinContar.set(f, resto);
+    pon('hay', `Caja del ${corta(f)}, ${contado.length ? 'resto del día' : 'todo el día'}`, resto, partida ? 'el recuento se hizo a mitad del día' : s.estado, contado.length || !sabe ? {} : explica(s));
+  };
+  for (let f = dia(recuento.cuando); f < pago; f = sumarDias(f, 1)) {
+    const delDia = (prev?.tienda || []).filter((p) => p.dia === f);
+    const cerrado = delDia.some((p) => p.cerrado);
+    if (cerrado && !(d.turnos || []).some((x) => x.dia === f) && !d.ajustes.turnos.some((t) => contados.has(`${f}|${t.nombre}`))) continue;
+    let vendido = 0, sinDato = 0, noSabe = '';
+    const entera = (d.turnos || []).find((x) => x.dia === f && x.turno === 'día');
+    if (entera) { cajaDelDia(f, entera); continue; }
+    for (const { nombre: t } of d.ajustes.turnos) {
+      const c = contados.get(`${f}|${t}`), s = (d.turnos || []).find((x) => x.dia === f && x.turno === t);
+      const cuando = cierre(f, t), cuenta = !dentro(f, t), a = antes(f, t);
+      if (c && c.importe === null && cuenta) avisos.push(dosCifras(f, t, c));
+      const efectivo = c?.importe ?? s?.efectivo;
+      if (c?.importe != null || s) {
+        vendido += (s?.efectivo != null ? s.efectivo - deMas(s) : efectivo ?? 0) + (s?.tarjeta ?? 0);
+        if (!cuenta) continue;
+        if (c?.importe != null) ponContada(f, t, c, s?.efectivo != null && s.efectivo !== c.importe ? ` · el cierre dice ${euros(s.efectivo)}` : '');
+        else {
+          const valor = efectivo == null || sabido(f, t, a) === null ? null : efectivo - a;
+          sinContar.set(f, (sinContar.get(f) ?? 0) + (valor ?? 0));
+          if (efectivo == null) incompleta.push(`Efectivo del ${corta(f)}, ${t}`);
+          pon('hay', `Caja del ${corta(f)}, ${t}`, valor, a === null ? MITAD : s.estado + yaEstaba(a), a === 0 ? explica(s) : {});
+        }
+        if (s?.tarjeta && cuando > foto('banco')) pon('aparte', `Tarjeta del ${corta(f)}, ${t}`, s.tarjeta, 'llegará por el banco');
+        continue;
+      }
+      if (!cuenta) { noSabe ||= `Caja del ${corta(f)}, ${t}, para saber lo que queda por vender`; continue; }
+      if (cerrado) continue;
+      const suya = delDia.find((p) => p.turno === t);
+      const tarde = cuando < ahora ? 'falta contarla' : '';
+      if (tarde) avisos.push(`Falta la caja del ${corta(f)}, ${t}`);
+      const resta = sabido(f, t, a) ?? 0;
+      if (suya) previstas.push({ dia: f, texto: `${corta(f)}, ${t}`, normal: Math.max(0, suya.normal - resta), poco: Math.max(0, suya.poco - resta), estado: tarde });
+      else { sinDato += 1; vendido += resta; }
+    }
+    if (!sinDato) continue;
+    const entero = delDia.find((p) => !p.turno);
+    if (entero && noSabe) incompleta.push(noSabe);
+    if (entero) previstas.push({ dia: f, texto: vendido ? `${corta(f)}, resto del día` : corta(f), normal: Math.max(0, entero.normal - vendido), poco: Math.max(0, entero.poco - vendido), estado: entero.estado ?? '' });
+    else incompleta.push(f < dia(ahora) ? `Caja del ${corta(f)}` : prev ? `Previsión de la tienda del ${corta(f)}` : 'Previsión de ventas');
+  }
+  // Strator apunta los Bizum como efectivo y el dinero está en el banco (S1). Se quitan hasta contar la caja,
+  // también de lo que se espera vender ese día (S9). Nunca más de lo que hay en esos turnos.
+  const repes = [...new Set([...sinContar.keys(), ...previstas.map((p) => p.dia)])].sort().map((f) => {
+    const hay = (k) => Math.max(0, sinContar.get(f) ?? 0) + previstas.filter((p) => p.dia === f).reduce((q, p) => q + p[k], 0), b = d.bizum?.[f] ?? 0;
+    return { texto: `Bizum recibidos el ${corta(f)}`, normal: -Math.min(b, hay('normal')), poco: -Math.min(b, hay('poco')) };
+  }).filter((x) => x.normal);
+  if (repes.length) {
+    const t = (k) => repes.reduce((q, x) => q + x[k], 0);
+    pon('hay', 'Bizum que pueden estar contados dos veces', t('normal'), 'posible repetición, hasta contar la caja', { poco: t('poco'), partes: repes });
+    avisos.push(`Posible repetición: ${euros(-t('normal'))} de Bizum pueden estar en la caja y en el banco. Se quitan hasta contar la caja`);
+  }
+  if (saca.pago) pon('aparte', `Ventas del ${corta(pago)}, el día del pago`, null, 'la caja de esa mañana no se cuenta', { sinCifra: true });
+  const de = prev ? `prevista · ${prev.origen === 'media' ? 'media, no motor' : prev.origen}, ${corta(prev.hecha)}` : 'prevista';
+  const resumen = (texto, partes, mas) => {
+    if (!partes.length) return;
+    const t = (k) => partes.reduce((s, p) => s + p[k], 0), a = partes[0].dia, b = partes.at(-1).dia;
+    const cuando = a !== b ? `del ${corta(a)} al ${corta(b)}` : a === dia(ahora) ? 'de hoy' : `del ${corta(a)}`;
+    lineas.push({ grupo: 'espera', texto: `${texto} ${cuando}`, normal: t('normal'), poco: t('poco'), estado: de, partes, ...mas });
+  };
+  resumen('Ventas', previstas);
+  const tabla = prev?.origen === 'tabla' ? prev.hecha : previstas.some((p) => p.estado === 'semana normal') ? prev.semanaDe : null;
+  if (tabla && diasEntre(tabla, ahora) > DIAS_TABLA) avisos.push(`La tabla de previsión es del ${corta(tabla)} y tiene más de cuatro semanas. Hay que renovarla`);
+
+  // Cambio (R3), huchas y máquinas (R2), bancos
+  if (d.cambio) pon('hay', 'Cambio que no se toca', -d.cambio.importe, `fijado el ${corta(d.cambio.fecha)}`);
+  else { pon('hay', 'Cambio que no se toca', null, ''); incompleta.push('Cambio que no se toca'); }
+  const huchas = [], maquinas = [], medias = new Set();
+  for (const r of d.recogidas || []) {
+    if (r.importe != null && r.cuando > recuento.cuando) pon('hay', `Recogida de ${r.maquina}`, r.importe, `recogida el ${corta(r.cuando)}`);
+  }
+  for (const h of d.huchas || []) {
+    const suyas = (d.recogidas || []).filter((r) => r.maquina === h.maquina);
+    const hechas = suyas.filter((r) => r.importe != null && r.cuando > h.cuando);
+    if (!hechas.length) huchas.push({ texto: h.maquina, normal: h.importe, estado: `medida el ${corta(h.cuando)}, sin recoger` });
+    for (const r of suyas.filter((x) => x.importe == null && x.cuando < ahora && x.cuando > h.cuando)) avisos.push(`${r.maquina}: había recogida el ${corta(r.cuando)} y falta el importe`);
+    const desde = dia([h.cuando, ...hechas.map((r) => r.cuando)].sort().at(-1));
+    const ultima = suyas.filter((r) => r.importe == null && r.cuando >= ahora && r.cuando < (saca.pago ?? pago)).map((r) => dia(r.cuando)).sort().at(-1);
+    // El día de la medida y el de la recogida van a medias: no se cuentan, y se dice (S3).
+    if (ultima) { medias.add(desde); medias.add(ultima); }
+    else if (saca.pago && diasEntre(desde, pago) > 1) pon('aparte', `Ventas de ${h.maquina} hasta la saca`, null, 'no se sabe cuándo se recoge antes del pago', { sinCifra: true });
+    for (let f = sumarDias(desde, 1); ultima && f < ultima; f = sumarDias(f, 1)) {
+      const p = (prev?.maquinas || []).find((x) => x.maquina === h.maquina && x.dia === f);
+      if (p) maquinas.push({ dia: f, texto: `${h.maquina}, ${corta(f)}`, normal: p.normal, poco: p.poco, estado: '' });
+      else incompleta.push(`Previsión de ${h.maquina} del ${corta(f)}`);
+    }
+  }
+  if (!d.huchas || huchas.some((h) => h.normal == null)) incompleta.push('Huchas de las máquinas');
+  if (huchas.length) pon('hay', 'Huchas de las máquinas', huchas.reduce((s, h) => s + (h.normal ?? 0), 0), 'calculada, sin recoger', { partes: huchas, extra: true });
+  resumen('Ventas de las máquinas', maquinas.sort((a, b) => a.dia.localeCompare(b.dia)), { extra: true });
+  if (medias.size) pon('aparte', `Ventas de las máquinas del ${[...medias].sort().map(corta).join(' y del ')}`, null, 'días de medida o de recogida: van a medias', { sinCifra: true });
+  if (!d.bancos) incompleta.push('Banco');
+  for (const b of bancos) {
+    pon('hay', b.texto, b.importe, `banco, ${corta(b.cuando)}`, { extra: true });
+    if (b.importe == null) incompleta.push(b.texto);
+  }
+
+  const total = (g, k, vale = () => true) => lineas.filter((l) => l.grupo === g && vale(l)).reduce((s, l) => s + (l[k] ?? 0), 0);
+  const falta = (k, vale) => total('pagar', k) + total('antes', k) - total('hay', k, vale) - total('espera', k, vale);
+  const sinExtra = (l) => !l.extra;
+  return {
+    lineas, avisos, incompleta: [...new Set(incompleta)], total,
+    normal: falta('normal'), poco: falta('poco'), normalSin: falta('normal', sinExtra), pocoSin: falta('poco', sinExtra),
+  };
+}

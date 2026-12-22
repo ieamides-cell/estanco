@@ -1,0 +1,468 @@
+import { crearLlave, abrirLlave, cambiarLlave, cerrarCaja, abrirCaja, azar, b64 } from './cofre.js';
+import { aCentimos, euros, corta, larga, dia, sumarDias } from './dinero.js';
+import { calcular, juntar } from './saca.js';
+import { vivos, aMano } from './mano.js';
+import { el, pintarMano, abrirLoQueFalta, olvidarMano } from './apuntar.js';
+import { leerArchivos, componer, faltan, aLocal } from './archivos.js';
+import * as almacen from './almacen.js';
+import * as puerta from './puerta.js';
+import { viajar } from './viaje.js';
+import { parientes, probar, abrirConNueva, yaNoVale, recerrar } from './mudanza.js';
+import { hacerCopia, leerCopia, abrirCopia, llavesDe, fecha } from './copia.js';
+import { pintarRespaldo, olvidarRespaldo, resumen } from './respaldo.js';
+import { pintarEntrada, pintarConexion, llegar, decirConexion, olvidarConexion } from './conexion.js';
+import { pintarAparatos, olvidarAparatos, avisarAparatos, yaSubido, nombreDe, momento } from './aparatos.js';
+
+const $ = (id) => document.getElementById(id);
+const nuevoId = () => b64(azar(9)).replace(/[+/]/g, (c) => (c === '+' ? '-' : '_'));
+const MINUTOS_ABIERTA = 5;
+
+let maestra = null, llave = null, aparato = null, mia = null; // mia: contenido de la caja de este aparato
+let otras = new Map(); // aparato -> contenido
+let ocultaDesde = 0;
+let familia = null; // { antes, fuera, de }: qué es para este aparato cada contraseña
+let cambios = [], viejas = []; // si la contraseña se cambió en otro aparato, y a qué aparatos les falta la nueva
+const tipoAparato = () => (/Android|iPhone|Mobile/.test(navigator.userAgent) ? 'Móvil' : 'Ordenador');
+
+// Una sola ventana abierta a la vez en cada aparato: dos se pisarían lo apuntado.
+let soltar = null;
+const cerrojo = () => new Promise((ok) => {
+  if (soltar || !navigator.locks) { ok(true); return; }
+  navigator.locks.request('estanco', { ifAvailable: true }, (l) => (l ? new Promise((r) => { soltar = r; ok(true); }) : ok(false))).catch(() => ok(true));
+});
+const DOS = 'La aplicación ya está abierta en otra ventana de este aparato. Ciérrala y prueba otra vez';
+
+const ver = (pantalla) => { for (const p of ['inicio', 'bloqueo', 'principal']) $(p).hidden = p !== pantalla; };
+const aviso = (id, t = '', bien = false) => { $(id).textContent = t; $(id).classList.toggle('bien', bien); };
+
+// Se guarda de uno en uno. `cierre` es con qué se cierran las cajas de esta apertura: si cambia la
+// contraseña mientras algo espera su turno, se cierra ya con la nueva, aunque la pantalla se haya bloqueado.
+let fila1 = Promise.resolve(), cierre = null;
+const enFila = (hacer) => { const p = fila1.then(hacer); fila1 = p.catch(() => {}); return p; };
+function guardarMia() {
+  const c = mia, s = cierre ??= { maestra, llave, aparato };
+  c.vez += 1; c.guardado = new Date().toISOString();
+  return enFila(async () => almacen.guardarCaja(await cerrarCaja(s.maestra, s.llave, s.aparato, c)));
+}
+
+async function leerDelAparato() {
+  familia = await parientes(llave, maestra); cambios = []; viejas = [];
+  otras = new Map(); mia = null;
+  let danadas = 0;
+  for (const caja of await almacen.leerCajas()) {
+    try {
+      const c = await abrirCaja(maestra, llave, caja);
+      if (caja.aparato === aparato) mia = c; else otras.set(caja.aparato, c);
+    } catch { danadas += 1; }
+  }
+  mia ??= { vez: 0, quien: '', nombre: tipoAparato(), apuntes: [], datos: null, lecturas: [], manuales: [] };
+  return danadas;
+}
+
+let enMarcha = null;
+const ponerAlDia = () => (enMarcha ??= alDia().finally(() => { enMarcha = null; }));
+// Para lo que no puede coincidir con una puesta al día.
+async function aSolas(hacer) {
+  while (enMarcha) await enMarcha;
+  const p = hacer(), mio = enMarcha = p.catch(() => {}).finally(() => { enMarcha = null; });
+  try { return await p; } finally { await mio; }
+}
+// Devuelve si ha podido.
+async function alDia() {
+  if (!maestra || !puerta.hayAlmacen) return false;
+  try {
+    const m = maestra, r = await viaje();
+    if (maestra !== m || r.cambios) return false;
+    const hora = new Date();
+    await almacen.guardarAjuste('alDia', hora.toISOString());
+    pintar(r.sinAbrir ? `Al día, pero ${r.sinAbrir === 1 ? 'un aparato no se puede leer: tiene' : `${r.sinAbrir} aparatos no se pueden leer: tienen`} otra contraseña o su caja está dañada` : null); yaSubido();
+    return true;
+  } catch (e) { pintar(e.dicho ? e.message : 'Sin conexión. Se ve lo último guardado en este aparato'); return false; }
+}
+
+async function viaje() {
+  const m = maestra, l = llave, r = await viajar({ yo: aparato, familia: l.familia, de: familia.de, mia, otras, abre: (caja) => abrirCaja(m, l, caja), guardarMia, almacen, puerta });
+  if (maestra !== m) return r;
+  cambios = r.cambios ?? r.hermanas; viejas = r.viejas ?? [];
+  if (r.cambios?.some((c) => c.aviso.fuera.includes(aparato))) await quedarFuera();
+  else if (r.cambios) pintar('Falta la contraseña nueva. Se ve lo último guardado en este aparato');
+  return r;
+}
+
+// A este aparato lo han dejado fuera desde otro: manda por última vez lo suyo, cerrado con la contraseña vieja, y borra lo que tiene.
+async function quedarFuera() {
+  await enFila(async () => {
+    const propia = (await almacen.leerCajas()).find((c) => c.aparato === aparato);
+    if (propia) await puerta.llevar(propia).catch(() => {});
+    await almacen.vaciar();
+  });
+  bloquear(); await puerta.olvidar(); aparato = llave = null; pintarEntrada(); ver('inicio');
+  aviso('avisoUnir', 'Este aparato se ha dejado fuera desde otro. Los datos que tenía se han borrado');
+}
+
+// Pasa todo lo de este aparato a otra contraseña, de una vez. `yo` cambia si vuelve uno que se había dejado fuera.
+async function mudarse(n, yo = aparato) {
+  const m = maestra, dentro = { mia, otras }, s = cierre ??= { maestra, llave, aparato }, antes = familia.fuera;
+  await enFila(async () => {
+    await almacen.mudar(await recerrar({ ...n, yo, ...dentro }), n.llave, yo);
+    Object.assign(s, { maestra: n.maestra, llave: n.llave, aparato: yo }); llave = n.llave; aparato = yo;
+  });
+  if (maestra !== m) return; // se ha cerrado con llave mientras tanto
+  maestra = n.maestra; familia = await parientes(llave, maestra); cambios = []; viejas = [];
+  await puerta.abrir(maestra, llave, familia.antes); if (!mia) return;
+  await guardarMia(); await pintar();
+  // Se cambió a la vez en dos aparatos: vale la otra, y puede no saber a quién se dejó fuera desde aquí.
+  const sinDejar = [...antes].filter((x) => !familia.fuera.has(x)).map((x) => nombreDe(otras.get(x)));
+  if (sinDejar.length) avisarAparatos(`Vuelve a pulsar «Se ha perdido» en: ${sinDejar.join(', ')}`);
+}
+async function cambiarContrasena(ahora, nueva, fuera) {
+  const fallo = await aSolas(async () => {
+    if (puerta.hayAlmacen) {
+      let r; try { r = await viaje(); } catch (e) { return e.dicho ? e.message : 'Para esto hace falta conexión'; }
+      if (r.cambios || r.hermanas.length) return 'La contraseña ya se ha cambiado en otro aparato. Escribe esa arriba del todo';
+    }
+    const n = await cambiarLlave(ahora, llave, nueva, { fuera, quien: `«${nombreDe(mia)}»${mia.quien ? ` (${mia.quien})` : ''}`, cuando: new Date().toISOString() });
+    if (!n) return 'La contraseña de ahora no es esa';
+    await mudarse(n); return null;
+  });
+  // La nueva ya vale aquí. Hasta que no se sube, los demás no se enteran.
+  return fallo ? { fallo } : { subida: await ponerAlDia() || !puerta.hayAlmacen };
+}
+
+// Todo lo que hay en este aparato, cerrado, para llevarlo en un archivo. Antes intenta traer lo último de los demás.
+async function copiar() {
+  const alDia = await ponerAlDia() || !puerta.hayAlmacen;
+  if (!maestra) return null;
+  return aSolas(async () => {
+    await enFila(() => {}); const m = maestra, l = llave; if (!m) return null;
+    return { alDia, maestra: m, ...await hacerCopia({ maestra: m, llave: l, cajas: await almacen.leerCajas(), cuando: new Date().toISOString() }) };
+  });
+}
+async function marcarCopia(copia) { if (!mia) return; mia.copia = copia; await guardarMia(); await pintar(); ponerAlDia(); }
+// Con qué se abre una copia de esa contraseña: la de ahora, una anterior o ninguna que se conozca aquí.
+const llaveDe = (f) => { if (f === llave.familia) return { maestra, vieja: false }; const a = familia.antes.find((x) => x.familia === f); return a ? { maestra: a.maestra, vieja: true } : null; };
+
+const contenidos = () => [mia, ...otras.values()].filter(Boolean);
+// `base`: el ejemplo inventado o, si alguien ya ha empezado de verdad, lo suyo. Nunca se mezclan.
+const base = () => contenidos().map((c) => c.datos).filter(Boolean).sort((a, b) => (b.empezado ?? '').localeCompare(a.empezado ?? ''))[0];
+const deVerdad = () => Boolean(base()?.empezado);
+const lecturas = () => (deVerdad() ? contenidos().flatMap((c) => c.lecturas ?? []) : []);
+const manuales = () => (deVerdad() ? contenidos().flatMap((c) => c.manuales ?? []).filter((m) => m.creado >= base().empezado) : []);
+const datos = () => { const ahora = aLocal(new Date()); return deVerdad() ? componer(aMano(base(), manuales(), ahora.slice(0, 10)), lecturas(), ahora) : base(); };
+const apuntes = () => contenidos().flatMap((c) => c.apuntes).filter((a) => a.creado >= (base()?.empezado ?? ''));
+const EMPEZAR = { ajustes: { turnos: [{ nombre: 'mañana', abre: '09:30', cierra: '14:30' }, { nombre: 'tarde', abre: '17:00', cierra: '21:00' }], cerrado: [0] } };
+
+const GRUPOS = [['pagar', 'Hay que pagar'], ['antes', 'Otros pagos antes de la saca'], ['hay', 'Hay'], ['espera', 'Se espera'], ['aparte', 'No está contado']];
+const dos = (l) => (l.sinCifra ? '—' : l.normal == null ? 'falta' : (l.poco ?? l.normal) !== l.normal ? `${euros(l.normal)} / ${euros(l.poco)}` : euros(l.normal));
+
+function fila(l, abierta) {
+  const izq = el('div'); izq.append(el('div', '', l.texto));
+  if (l.estado) izq.append(el('small', '', l.estado));
+  const cuerpo = [izq, el('strong', l.normal == null && !l.sinCifra ? 'duda' : '', dos(l))];
+  if (!l.partes) { const f = el('div', 'linea'); f.append(...cuerpo); return f; }
+  const d = el('details'), s = el('summary', 'linea'); d.open = abierta; d.dataset.texto = l.texto;
+  s.append(...cuerpo); d.append(s, ...l.partes.map((p) => fila(p))); return d;
+}
+
+async function pintar(estado) {
+  if (!maestra) return;
+  const d = datos();
+  const cuando = await almacen.leerAjuste('alDia');
+  aviso('estado', estado ?? (!puerta.hayAlmacen ? 'Guardado solo en este aparato' : cuando ? `Al día a las ${new Date(cuando).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}` : 'Sin poner al día todavía'));
+  $('formApunte').hidden = $('entrada').hidden = !d; $('mano').hidden = !deVerdad();
+  $('cinta').textContent = !d ? 'PRUEBA' : deVerdad() ? 'PRUEBA · Tus datos. Mandan los Excel' : 'PRUEBA · Datos inventados';
+  if (!d) { $('cifra').textContent = 'Todavía no hay datos'; return; }
+  const r = calcular(d, apuntes());
+  $('titulo').textContent = d.saca ? `Saca del ${larga(d.saca.pago)}` : 'Próxima saca: sin apuntar';
+  const dice = (n) => (n >= 0 ? 'FALTAN ' : 'SOBRAN ') + euros(Math.abs(n));
+  const falta = r.incompleta.length > 0;
+  $('cifra').textContent = falta ? 'Cuenta incompleta' : dice(r.normal);
+  $('cifra2').textContent = falta ? `No se sabe: ${r.incompleta.join(', ')}` : r.poco === r.normal ? 'No queda ninguna venta por esperar' : `${dice(r.poco)} si se vende poco`;
+  const sin = [dice(r.normalSin).toLowerCase()];
+  if (r.poco !== r.normal) sin.push(r.normalSin >= 0 && r.pocoSin >= 0 ? euros(r.pocoSin) : dice(r.pocoSin).toLowerCase());
+  $('sin').textContent = falta ? '' : `Sin huchas ni banco: ${sin.join(' y ')}. Lo que se cobre por Bizum no estará en efectivo`;
+  const ultima = deVerdad() ? lecturas().map((l) => l.cuando).sort().at(-1) : d.ahora;
+  $('fecha').textContent = ultima ? `Datos del ${corta(ultima)} a las ${ultima.slice(11)}` : 'Sin archivos todavía';
+  $('avisos').replaceChildren(...r.avisos.map((x) => el('li', '', x))); $('avisos').hidden = !r.avisos.length;
+  const caja = $('lineas'), abiertas = new Set([...caja.querySelectorAll('details[open]')].map((x) => x.dataset.texto));
+  caja.replaceChildren();
+  for (const [g, nombre] of GRUPOS) {
+    const ls = r.lineas.filter((l) => l.grupo === g);
+    if (!ls.length) continue;
+    const h = el('h2', 'linea'); h.append(el('span', '', nombre));
+    if (g !== 'aparte') h.append(el('span', '', ls.some((l) => l.normal == null) ? 'incompleto' : dos({ normal: r.total(g, 'normal'), poco: r.total(g, 'poco') })));
+    caja.append(h, ...ls.map((l) => fila(l, abiertas.has(l.texto))));
+  }
+  $('ponerFalta').hidden = !(falta && deVerdad());
+  if (deVerdad()) pintarMano({ v: vivos(manuales()), d, r, lecturas: lecturas(), hoy: dia(d.ahora), ahora: d.ahora, quien: mia.quien, guardar: guardarMano, nuevoId });
+  ponerTurnos(d); ponerFaltan();
+  pintarCambiada();
+  pintarAparatos({ yo: aparato, cajas: [[aparato, mia], ...otras], fuera: familia.fuera, viejas, google: puerta.conGoogle && puerta.hayAlmacen, cambiar: cambiarContrasena });
+  pintarConexion(deVerdad(), async () => { await pintar(); }, ponerAlDia);
+  pintarRespaldo({ contenidos: contenidos(), familia: llave.familia, empezado: base()?.empezado, verdad: deVerdad(), copiar, marcar: marcarCopia, llaveDe,
+    apuntada: (cuando) => contenidos().some((c) => c.copia?.cuando >= cuando),
+    paraExcel: () => { const x = datos(), a = apuntes(); return { d: x, r: calcular(x, a), contenidos: contenidos(), apuntes: a, lecturas: lecturas(), manuales: manuales(), verdad: deVerdad() }; } });
+  $('cuantos').textContent = contenidos().length === 1 ? 'Datos de 1 aparato' : `Datos de ${contenidos().length} aparatos`;
+}
+
+function pintarCambiada() {
+  $('formCambiada').hidden = !cambios.length; if (!cambios.length) return;
+  const { quien, cuando } = cambios[0].aviso;
+  $('diceCambiada').textContent = `Se cambió en ${quien} el ${momento(cuando)}. Escríbela aquí para seguir al día. No se pierde nada de lo apuntado.`;
+}
+
+// Lo puesto a mano: cada cambio dice a cuáles sustituye. Lo anterior se conserva.
+async function guardarMano(cambios, quien) {
+  const v = vivos(manuales()), creado = new Date().toISOString();
+  for (const [clave, datos] of cambios) {
+    const x = v.get(clave);
+    if (x ? x.distintos.length === 1 && JSON.stringify(x.distintos[0].datos) === JSON.stringify(datos) : datos === null) continue;
+    (mia.manuales ??= []).push({ id: nuevoId(), clave, datos, quien, antes: x?.ids ?? [], creado });
+  }
+  mia.quien = quien; await guardarMia(); await pintar(); ponerAlDia();
+}
+
+function ponerFaltan() {
+  $('empezar').hidden = deVerdad(); $('faltan').hidden = !deVerdad();
+  if (!deVerdad()) return;
+  const { cuenta, resto } = faltan(lecturas(), aLocal(new Date()).slice(0, 10), base().ajustes);
+  $('faltanTitulo').textContent = cuenta.length + resto.length ? cuenta.length + resto.length === 1 ? 'Falta 1 archivo de esta mañana' : `Faltan ${cuenta.length + resto.length} archivos de esta mañana` : 'Están todos los archivos de esta mañana';
+  $('faltanCuenta').replaceChildren(...cuenta.map((t) => el('li', '', t)));
+  $('faltanResto').replaceChildren(...resto.map((t) => el('li', '', t))); $('faltanNota').hidden = !resto.length;
+}
+
+const DICE = { nuevo: 'Leído', cambia: 'Leído, sustituye a otro', repetido: 'Repetido', viejo: 'Antiguo', aparte: 'No suma', desconocido: 'No lo conozco', error: 'No vale' };
+async function meter(archivos) {
+  if (!maestra || !archivos.length) return;
+  $('entrada').querySelector('details').open = true; $('vistos').hidden = true; aviso('avisoEntrada', 'Leyendo…', true);
+  const { res, nuevas } = await leerArchivos(archivos, lecturas(), base().ajustes.turnos);
+  if (!maestra) return; // se ha cerrado con llave mientras leía
+  const n = (e) => res.filter((r) => e.includes(r.estado)).length;
+  const cuentas = [[['nuevo', 'cambia'], 'leído', 'leídos'], [['repetido'], 'repetido', 'repetidos'], [['viejo'], 'antiguo', 'antiguos'], [['aparte'], 'que no suma', 'que no suman'], [['desconocido'], 'que no conozco', 'que no conozco'], [['error'], 'que no vale', 'que no valen']]
+    .map(([e, uno, varios]) => [n(e), uno, varios]).filter(([c]) => c).map(([c, uno, varios]) => `${c} ${c === 1 ? uno : varios}`).join(', ');
+  if (deVerdad() && nuevas.length) { (mia.lecturas ??= []).push(...nuevas); await guardarMia(); }
+  aviso('avisoEntrada', deVerdad() ? `${cuentas}. ${nuevas.length ? 'Guardado en este aparato' : 'No cambia nada'}` : `${cuentas}. Es el ejemplo inventado: no se han sumado ni guardado`, deVerdad());
+  const orden = ['error', 'cambia', 'nuevo', 'repetido', 'viejo', 'aparte', 'desconocido'];
+  $('leidos').replaceChildren(...res.sort((a, b) => orden.indexOf(a.estado) - orden.indexOf(b.estado)).map((r) => { const li = el('li', r.estado); li.append(el('b', '', DICE[r.estado]), r.texto, el('small', '', r.archivo)); return li; }));
+  $('vistos').hidden = false; $('vistos').open = n(['error', 'cambia']) > 0;
+  await pintar(); ponerAlDia();
+  $('faltan').open = deVerdad() && $('faltanCuenta').children.length > 0;
+}
+
+// Turnos que se pueden apuntar: de hoy hacia atrás, hasta el día del recuento.
+function ponerTurnos(d) {
+  const s = $('turno'), antes = s.value, ops = [], hoy = dia(d.ahora);
+  for (let f = hoy; f >= (d.recuento ? dia(d.recuento.cuando) : sumarDias(hoy, -6)); f = sumarDias(f, -1)) {
+    for (const { nombre } of d.ajustes.turnos) ops.push([`${f}|${nombre}`, `${f === hoy ? 'Hoy' : f === sumarDias(hoy, -1) ? 'Ayer' : larga(f)}, ${nombre}`]);
+  }
+  s.replaceChildren(...ops.map(([v, x]) => { const o = el('option', '', x); o.value = v; return o; }));
+  if (ops.some(([v]) => v === antes)) s.value = antes;
+}
+
+async function entrar(estado) {
+  const danadas = await leerDelAparato(), m = maestra;
+  const fallo = await puerta.abrir(m, llave, familia.antes); if (maestra !== m) return;
+  // Se da a conocer desde que entra, aunque solo mire: si no, no se le podría dejar fuera desde otro.
+  if (!mia.vez && !danadas) await guardarMia();
+  ver('principal'); $('quien').value = mia.quien;
+  await pintar(danadas ? `${danadas} caja(s) dañada(s) en este aparato` : fallo || estado); decirConexion(fallo);
+  ponerAlDia();
+}
+
+function bloquear() {
+  soltar?.(); soltar = null; puerta.cerrar(); olvidarConexion(); $('conectarAbrir').hidden = true; olvidarAparatos(); olvidarRespaldo(); aviso('recuperado', '', true); $('formCambiada').hidden = true; $('formCambiada').reset(); aviso('avisoCambiada'); familia = null; cambios = []; viejas = [];
+  cierre = null; maestra = null; mia = null; otras = new Map(); olvidarMano(); $('cajaMotivo').replaceChildren(); $('cajaMotivo').hidden = true;
+  for (const i of ['lineas', 'leidos', 'faltanCuenta', 'faltanResto', 'faltanTitulo']) $(i).replaceChildren();
+  for (const d of document.querySelectorAll('#principal details')) d.open = false;
+  $('vistos').hidden = true;
+  for (const i of ['titulo', 'cifra', 'cifra2', 'sin', 'fecha', 'avisos', 'turno', 'cuantos', 'estado', 'avisoApunte', 'avisoEntrada']) aviso(i);
+  $('claveAbrir').value = ''; $('formApunte').reset(); ver('bloqueo');
+}
+
+const ocupado = async (form, hacer) => {
+  const b = form.querySelector('button[type=submit]'); b.disabled = true;
+  try { await hacer(); } catch (e) { console.error(e); aviso(form.dataset.aviso, 'No ha podido ser. Prueba otra vez'); } finally { b.disabled = false; }
+};
+
+// Google puede tardar varios segundos en contestar: mientras, se dice.
+const ESPERA = 'Terminando la conexión con Google. Puede tardar un poco';
+const esperando = (id) => { if (puerta.estado().pendiente) aviso(id, ESPERA, true); };
+
+// Otra ventana ha empezado antes en este aparato: no se empieza dos veces.
+async function yaEmpezada() {
+  const [a, l] = [await almacen.leerAjuste('aparato'), await almacen.leerAjuste('llave')]; if (!a || !l) return false;
+  aparato = a; llave = l; soltar?.(); soltar = null; ver('bloqueo'); return true;
+}
+
+$('formNueva').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  ocupado(ev.target, async () => {
+    const c = $('claveNueva').value;
+    if (c.length < 12) return aviso('avisoNueva', 'Usa al menos 12 letras. Sirven cuatro palabras seguidas');
+    if (c !== $('claveOtra').value) return aviso('avisoNueva', 'Las dos no son iguales');
+    if (!await cerrojo()) return aviso('avisoNueva', DOS);
+    if (await yaEmpezada()) return;
+    ({ llave, maestra } = await crearLlave(c));
+    aparato = nuevoId();
+    const inventados = await (await fetch('./datos_inventados.json')).json();
+    mia = { vez: 0, quien: '', nombre: tipoAparato(), apuntes: [], lecturas: [], datos: inventados[Number(new URLSearchParams(location.search).get('ejemplo') || 1) - 1] };
+    await almacen.guardarAjuste('aparato', aparato); await almacen.guardarAjuste('llave', llave);
+    await guardarMia(); ev.target.reset(); aviso('avisoNueva');
+    navigator.storage?.persist?.();
+    await entrar();
+  });
+});
+
+$('formUnir').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  ocupado(ev.target, async () => {
+    let cajas;
+    try {
+      const { conGoogle, dentro } = puerta.estado(); esperando('avisoUnir');
+      if (conGoogle && !dentro && !await puerta.entrarConPase($('claveUnir').value)) return aviso('avisoUnir', 'Esa contraseña no es. Si se ha cambiado, haz otro código en el aparato que ya funciona');
+    } catch (e) { pintarEntrada(); return aviso('avisoUnir', e.dicho ? e.message : 'No se ha podido terminar la conexión con Google. Prueba otra vez'); }
+    try { cajas = (await puerta.traer()).map((x) => x.caja); } catch (e) { return aviso('avisoUnir', e.dicho ? e.message : 'Para esto hace falta conexión'); }
+    const llaves = cajas.filter((c) => c?.version === 1).map((c) => c.llave);
+    if (!llaves.length) return aviso('avisoUnir', puerta.conGoogle ? 'En esa cuenta de Google no hay ninguna caja. Mira si es la cuenta buena' : 'No hay ninguna caja guardada todavía');
+    const n = await probar($('claveUnir').value, llaves);
+    if (!n) return aviso('avisoUnir', 'Esa contraseña no es');
+    if (await yaNoVale(n, llaves)) return aviso('avisoUnir', 'Esa contraseña ya no vale: se cambió en otro aparato. Escribe la nueva');
+    if (!await cerrojo()) return aviso('avisoUnir', DOS);
+    if (await yaEmpezada()) return;
+    ({ llave, maestra } = n); aparato = nuevoId();
+    await almacen.guardarAjuste('aparato', aparato); await almacen.guardarAjuste('llave', llave);
+    ev.target.reset(); aviso('avisoUnir');
+    navigator.storage?.persist?.();
+    await entrar();
+  });
+});
+
+// Un aparato vacío se llena con una copia. Entra como aparato nuevo: lo de los demás llega tal cual, y nada se cuenta dos veces.
+$('formRecuperar').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  ocupado(ev.target, async () => {
+    const di = (t) => aviso('avisoRecuperar', t), f = $('archivoCopia').files[0]; let c, n, d;
+    di('');
+    try {
+      c = await leerCopia(f); n = await probar($('claveCopia').value, llavesDe(c));
+      if (!n) return di(`Esa contraseña no abre esta copia. Es la que había el ${fecha(c.cuando)}`);
+      d = await abrirCopia(c, n.maestra);
+    } catch (e) { if (!e.dicho) throw e; return di(e.message); }
+    if (!await cerrojo()) return di(DOS);
+    if (await yaEmpezada()) return;
+    const yo = nuevoId(); await almacen.mudar(c.cajas, c.llave, yo); // de una vez: o entra entera, o nada
+    aparato = yo; llave = c.llave; maestra = n.maestra; ev.target.reset();
+    navigator.storage?.persist?.();
+    await entrar(); if (!mia) return;
+    mia.copia = { cuando: c.cuando, familia: c.llave.familia, aparatos: d.contenidos.size }; await guardarMia(); await pintar();
+    aviso('recuperado', `Recuperada la copia ${resumen(c.cuando, d.contenidos.size)}. Lo apuntado después de ese momento no está en ella`, true);
+  });
+});
+
+// La contraseña no abre este aparato: puede ser la nueva, cambiada en otro. Devuelve con qué seguir, o el fallo.
+async function conLaNueva(clave) {
+  await puerta.llegando(); const { conGoogle, puesto, pase } = puerta.estado(); if (!puesto && !pase) return 'Esa contraseña no es';
+  // El permiso y el secreto de Google están cerrados con la contraseña de antes: sin ella hace falta el código de otro aparato.
+  if (conGoogle && !puerta.estado().dentro) {
+    let vale; try { vale = await puerta.entrarConPase(clave); } catch (e) { if (!e.dicho) console.error(e); return e.dicho ? e.message : 'No se ha podido terminar la conexión con Google. Prueba otra vez'; }
+    if (!puerta.estado().dentro) {
+      $('conectarAbrir').hidden = !vale;
+      return vale ? 'Esa es la contraseña nueva. Conecta con Google y escríbela otra vez' : 'Esa contraseña no es. Si se ha cambiado en otro aparato, entra con la de antes y aquí se pedirá la nueva. Si no la recuerdas, haz un código en otro aparato y léelo con este';
+    }
+  }
+  try { return await abrirConNueva(clave, (await puerta.traer()).filter((x) => x.caja?.version === 1).map((x) => x.caja.llave), llave.familia) ?? 'Esa contraseña no es'; } catch { return 'Esa contraseña no es. Si se ha cambiado en otro aparato, para poner la nueva hace falta conexión'; }
+}
+
+$('formCambiada').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  ocupado(ev.target, async () => {
+    const n = await probar($('claveCambiada').value, cambios.map((c) => c.llave));
+    if (!n) return aviso('avisoCambiada', 'Esa contraseña no es la nueva');
+    ev.target.reset(); aviso('avisoCambiada');
+    await aSolas(() => mudarse(n)); ponerAlDia();
+  });
+});
+$('formNombre').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  ocupado(ev.target, async () => { mia.nombre = $('nombreAparato').value.trim(); await guardarMia(); await pintar(); avisarAparatos('Nombre guardado', true); ponerAlDia(); });
+});
+
+$('formAbrir').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  ocupado(ev.target, async () => {
+    if (!await cerrojo()) return aviso('avisoAbrir', DOS);
+    // Otra ventana puede haber cambiado la contraseña mientras esta estaba cerrada.
+    [aparato, llave] = [await almacen.leerAjuste('aparato'), await almacen.leerAjuste('llave')];
+    if (!aparato || !llave) { soltar?.(); soltar = null; return ver('inicio'); }
+    const clave = $('claveAbrir').value, m = await abrirLlave(clave, llave), n = m ? null : await conLaNueva(clave);
+    if (typeof n === 'string') { soltar?.(); soltar = null; return aviso('avisoAbrir', n); }
+    maestra = m ?? n.vieja; ev.target.reset(); aviso('avisoAbrir'); esperando('avisoAbrir');
+    if (n) await aSolas(async () => { await leerDelAparato(); await mudarse(n, n.fuera.includes(aparato) ? nuevoId() : aparato); });
+    await entrar();
+    if ($('avisoAbrir').textContent === ESPERA) aviso('avisoAbrir');
+  });
+});
+
+// Enseña lo que ya había, con quién y a qué hora se apuntó, y pregunta. Devuelve lo elegido, o nada si aún no se ha elegido.
+function preguntarCual(ya, importe, quien) {
+  const c = $('cajaMotivo'), marca = `${$('turno').value}|${importe}|${ya.apuntes.map((a) => a.id)}`, puesto = c.querySelector('input:checked')?.value;
+  if (c.dataset.marca === marca && !c.hidden && puesto) return puesto;
+  const hora = (a) => new Date(a.creado).toLocaleString('es-ES', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }), unico = ya.importe !== null;
+  const ops = [['despues', `En momentos distintos, y este es el último: vale ${euros(importe)}`], ...(unico ? [['antes', `En momentos distintos, y el último es el que ya estaba: vale ${euros(ya.importe)}`]] : []), ['mismo', `Es el mismo recuento y el importe bueno es ${euros(importe)}`]];
+  c.dataset.marca = marca; c.hidden = false;
+  c.replaceChildren(el('legend', '', '¿Se contó a la vez o en momentos distintos?'), el('p', 'nota', `Ya estaba: ${ya.apuntes.map((a) => `${euros(a.importe)}, ${a.quien}, apuntado el ${hora(a)}`).join('; ')}. Ahora: ${euros(importe)}, ${quien}.`),
+    ...ops.map(([v, t]) => { const l = el('label', 'opcion'), i = el('input'); i.type = 'radio'; i.name = 'cual'; i.value = v; l.append(i, t); return l; }));
+  return null;
+}
+
+$('formApunte').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  ocupado(ev.target, async () => {
+    const importe = aCentimos($('importe').value), quien = $('quien').value.trim();
+    if (importe === null) return aviso('avisoApunte', 'No entiendo el importe. Escríbelo así: 640,50');
+    if (!quien) return aviso('avisoApunte', 'Pon quién lo apunta');
+    const [f, turno] = $('turno').value.split('|');
+    const ya = juntar(apuntes()).get(`${f}|${turno}`);
+    // Dos importes distintos pueden ser buenos los dos, si se contó en momentos distintos: se pregunta y no se borra ninguno.
+    const otra = ya && (ya.importe === null || ya.importe !== importe), vale = otra ? preguntarCual(ya, importe, quien) : 'nuevo';
+    if (!vale) return aviso('avisoApunte', 'Elige cuál vale y guarda otra vez');
+    mia.quien = quien;
+    mia.apuntes.push({ id: nuevoId(), dia: f, turno, importe, quien, motivo: otra ? vale : '', creado: new Date().toISOString(),
+      ...(vale === 'antes' ? { corrige: [], vale: false } : { corrige: otra ? ya.apuntes.map((a) => a.id) : [] }) });
+    await guardarMia();
+    $('importe').value = ''; $('cajaMotivo').replaceChildren(); $('cajaMotivo').hidden = true;
+    aviso('avisoApunte', 'Guardado en este aparato', true);
+    await pintar(); ponerAlDia();
+  });
+});
+
+const conFallo = (hacer) => hacer.catch((e) => { console.error(e); aviso('avisoEntrada', 'No ha podido ser. Prueba otra vez'); });
+$('archivos').addEventListener('change', (ev) => { const fs = [...ev.target.files]; ev.target.value = ''; conFallo(meter(fs)); });
+const zona = document.querySelector('.zona');
+addEventListener('dragover', (ev) => { ev.preventDefault(); zona.classList.add('encima'); });
+addEventListener('dragleave', () => zona.classList.remove('encima'));
+addEventListener('drop', (ev) => { ev.preventDefault(); zona.classList.remove('encima'); conFallo(meter([...ev.dataTransfer.files])); });
+$('empezar').addEventListener('click', () => conFallo((async () => {
+  mia.datos = { ...EMPEZAR, empezado: new Date().toISOString() }; mia.apuntes = []; mia.lecturas = []; mia.manuales = [];
+  await guardarMia(); $('leidos').replaceChildren(); $('vistos').hidden = true;
+  aviso('avisoEntrada', 'Listo. Ahora mete los archivos', true);
+  await pintar(); ponerAlDia();
+})()));
+
+$('ponerFalta').addEventListener('click', () => {
+  if (abrirLoQueFalta()) return;
+  $('entrada').querySelector('details').open = $('faltan').open = true; $('entrada').scrollIntoView({ block: 'start' });
+});
+$('actualizar').addEventListener('click', ponerAlDia);
+$('cerrar').addEventListener('click', bloquear);
+addEventListener('online', ponerAlDia);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) ocultaDesde = Date.now();
+  else if (maestra && ocultaDesde && Date.now() - ocultaDesde > MINUTOS_ABIERTA * 60000) bloquear();
+  else ponerAlDia();
+});
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(console.error);
+aparato = await almacen.leerAjuste('aparato'); llave = await almacen.leerAjuste('llave');
+pintarEntrada(); ver(aparato && llave ? 'bloqueo' : 'inicio');
+llegar(aparato && llave ? 'avisoAbrir' : 'avisoUnir', !!(aparato && llave));
