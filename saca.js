@@ -44,7 +44,7 @@ export function calcular(d, apuntes = []) {
   const suma = saca.lineas.reduce((s, l) => (s === null || l.importe == null ? null : s + l.importe), 0);
   if (saca.oficial) {
     pon('pagar', 'Total de Logista', saca.oficial.importe, saca.oficial.estado, { partes: saca.lineas.map((l) => ({ texto: l.texto, normal: l.importe, estado: l.estado })) });
-    const dif = suma === null ? 0 : saca.oficial.importe - suma;
+    const dif = suma === null || !saca.lineas.length ? 0 : saca.oficial.importe - suma;
     if (dif) avisos.push(`El total de Logista es ${euros(Math.abs(dif))} ${dif > 0 ? 'más' : 'menos'} que la suma de sus líneas`);
   } else {
     for (const l of saca.lineas) {
