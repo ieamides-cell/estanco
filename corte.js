@@ -9,21 +9,29 @@ export const JUNTO = { banco: 'Los bancos, todo junto', hucha: 'Las máquinas, t
 // Una máquina en uso siempre tiene cambio en los tubos. Sin él está parada: no se pregunta por su hucha.
 export const parada = (m) => m && m.tubos === 0;
 const cuatro = (t) => t.match(/(\d{4})\s*$/)?.[1] ?? null, DIA_Y_MEDIO = 36 * 3600e3, el = (t) => `${corta(t)} a las ${t.slice(11, 16)}`;
-const suma = (xs) => (xs.length && xs.every((x) => x.importe != null) ? xs.reduce((s, x) => s + x.importe, 0) : null);
+// Lo que se enseña pero no se suma lleva `fuera`.
+const suma = (xs) => sumaDe(xs.filter((x) => !x.fuera)), sumaDe = (xs) => (xs.length && xs.every((x) => x.importe != null) ? xs.reduce((s, x) => s + x.importe, 0) : null);
 
-// El tabaco sale de los archivos: el más cercano al pago, si es de ese día o del anterior. Un archivo metido más tarde también vale.
+// Lo de las máquinas sale del informe más cercano al pago, si es de ese día o del anterior. Un archivo metido más tarde también vale.
 const cercana = (lecturas, tipo, vale, cuando) => lecturas.filter((l) => l.tipo === tipo && vale(l.datos)).map((l) => [Math.abs(Date.parse(l.cuando) - Date.parse(cuando)), l]).filter(([t]) => t <= DIA_Y_MEDIO).sort((a, b) => a[0] - b[0])[0]?.[1];
+
+// El de la tienda, no: la mañana de la saca Strator ya la da por recibida, y el tabaco saldría hinchado (S30). Vale el último de antes de ese día, aunque en medio haya habido un día cerrado.
+const TRES_NOCHES = 64 * 3600e3;
+const deAntes = (lecturas, pagada) => lecturas.filter((l) => l.tipo === 'listado' && l.datos.valor != null && l.cuando < pagada.slice(0, 10) && Date.parse(pagada) - Date.parse(l.cuando) <= TRES_NOCHES).sort((a, b) => b.cuando.localeCompare(a.cuando))[0];
 
 // Lo que se enseña de un corte, repartido como en Tesorería: fuera del cambio, cambio y, aparte, el tabaco.
 // Un dato que falta no es un cero: sin él no hay total.
 export function verCorte(c, lecturas) {
   const sitio = (k) => ({ texto: QUEDA[k], importe: c.sitios?.[k] ?? null, estado: 'contado' });
-  const lt = cercana(lecturas, 'listado', (x) => x.valor != null, c.pagada), lm = cercana(lecturas, 'valor', (x) => x.dentro?.length, c.pagada), dentro = lm?.datos.dentro ?? [], con = (k) => (dentro.some((m) => m[k] !== 0) ? dentro.filter((m) => m[k] !== 0) : dentro);
+  const lt = deAntes(lecturas, c.pagada), lm = cercana(lecturas, 'valor', (x) => x.dentro?.length, c.pagada), dentro = lm?.datos.dentro ?? [], con = (k) => (dentro.some((m) => m[k] !== 0) ? dentro.filter((m) => m[k] !== 0) : dentro);
   const deMaquinas = (k, texto, estado) => (dentro.length ? con(k).map((m) => ({ texto: texto(m.maquina), importe: m[k], estado: `${estado} del ${el(lm.cuando)}` })) : [{ texto: texto('las máquinas'), importe: null, estado: 'falta el informe de valor de las máquinas de ese día' }]);
   const libre = [sitio('casa'), sitio('estanco'), ...(c.huchas ?? []).map((h) => ({ texto: h.junto ? h.maquina : `Sin recoger en ${h.maquina}`, importe: h.importe, estado: 'en la hucha' })), ...(c.bancos ?? []).map((b) => ({ texto: b.texto, importe: b.importe, estado: 'en el banco' }))];
   const cambio = [sitio('queda'), sitio('usa'), ...deMaquinas('tubos', (m) => `En los tubos de ${m}`, 'informe de valor')];
   const DE = { tabaco: '', logista: ', lo que sirve Logista', todo: ', todo el género y no solo el tabaco' };
-  const tabaco = [{ texto: 'En la tienda', importe: lt?.datos.valor ?? null, estado: lt ? `listado del ${el(lt.cuando)}${DE[lt.datos.de]}` : 'falta el listado de productos de ese día, con el precio' }, ...deMaquinas('stock', (m) => `En ${m}`, 'informe de valor')];
+  const debe = (n, de) => { const u = de === 'tabaco' ? ['paquete', 'paquetes', 'os'] : ['unidad', 'unidades', 'as']; return !n ? '' : n === 1 ? `. Descontado: se debe 1 ${u[0]}` : `. Descontado: se deben ${n} ${u[1]} prestad${u[2]}`; };
+  // El tabaco de una máquina parada se enseña y no se suma, hasta que se sepa si sigue allí (S30).
+  const quieta = (x, m) => (dentro.length && parada(m) ? { ...x, fuera: true, estado: `${x.estado}. Máquina parada: no se suma` } : x);
+  const tabaco = [{ texto: 'En la tienda', importe: lt?.datos.valor ?? null, estado: lt ? `listado del ${el(lt.cuando)}${DE[lt.datos.de]}${debe(lt.datos.deben, lt.datos.de)}` : 'falta el listado de productos de la noche de antes, con el precio. El de esa mañana no vale: ya trae la saca sumada' }, ...deMaquinas('stock', (m) => `En ${m}`, 'informe de valor').map((x, i) => quieta(x, con('stock')[i]))];
   return { libre, cambio, tabaco, totalLibre: suma(libre), totalCambio: suma(cambio), total: suma([...libre, ...cambio]), totalTabaco: suma(tabaco), faltan: [...libre, ...cambio].filter((x) => x.importe == null).map((x) => x.texto) };
 }
 

@@ -139,8 +139,8 @@ function saca(cont) {
     botones: (corregir, sitio) => [boton('Corregir', () => corregir()), boton('Ya está pagada', () => sitio.replaceChildren(formulario({ pagada: { texto: '¿Cuándo se pagó?', tipo: 'momento', valor: ctx.ahora, nota: 'Después haz el corte cero, para saber cuánto ha quedado.' } },
       (v) => (!v.pagada ? 'Pon el día y la hora' : v.pagada > ctx.ahora ? 'Ese momento todavía no ha llegado' : guardar([[s.clave, { ...s.datos, pagada: v.pagada }]])), { boton: 'Está pagada' }).f)), quitar(s.clave)] })),
   formu: (clave, v, dejar) => formulario({
-    pago: { texto: '¿Qué día se paga?', tipo: 'dia', valor: v.pago ?? toca ?? undefined, ...(!v.pago && toca ? { nota: `El ${larga(toca)} llega una saca, según el calendario de Logista. Si no se paga ese día, cámbialo.` } : {}) },
-    pedido: { texto: 'Importe del pedido', tipo: 'euros', valor: v.pedido }, origen: { texto: '¿De dónde sale ese importe?', tipo: 'uno', ops: ORIGEN, valor: v.origen ?? 'factura' },
+    pago: { texto: '¿Qué día se paga?', tipo: 'dia', valor: v.pago ?? toca ?? undefined, ...(!v.pago && toca ? { nota: `El ${larga(toca)} llega una saca, según el calendario de Logista. Esa mañana se paga la anterior.` } : {}) },
+    pedido: { texto: 'Importe de la saca que se paga ese día', tipo: 'euros', valor: v.pedido, nota: 'El de la que llegó la vez pasada, no el de la que llega ese día.' }, origen: { texto: '¿De dónde sale ese importe?', tipo: 'uno', ops: ORIGEN, valor: v.origen ?? 'factura' },
     recargas: { texto: 'Recargas que hay que devolver a Logista', tipo: 'euros', valor: v.recargas, nota: 'Si no hay ninguna, pon 0.' },
     total: { texto: 'Total de Logista, si ya se sabe', tipo: 'euros', valor: v.total, nota: 'Si lo pones, sustituye al pedido y a las recargas.' },
   }, (x) => {
@@ -263,6 +263,8 @@ function pintarCorte(x, antes, cuadra, tarde) {
   return d;
 }
 const loDebido = (r) => { const ls = r.lineas.filter((l) => l.grupo === 'pagar'); return ls.length && ls.every((l) => l.normal != null) ? r.total('pagar', 'normal') : null; };
+// La saca se paga siempre la mañana en que toca (S26, S31): sin la hora, vale la de abrir, y nunca después de contar.
+const alAbrir = (f, contado) => { const t = `${f}T${ctx.d.ajustes.turnos[0]?.abre ?? '09:00'}`; return t > contado && dia(contado) === f ? contado : t; };
 function corte(cont) {
   const ya = pagadas(ctx.v), hechos = lista(ctx.v, 'corte').sort((a, b) => b.datos.cuando.localeCompare(a.datos.cuando)), con = new Set(hechos.map((c) => c.datos.saca));
   conLista(cont, { medias: 'corte', nuevo: 'Hacer otro corte cero', items: hechos.slice(0, 4).map((c, i) => { const x = verCorte(c.datos, ctx.lecturas); return { ...c, texto: `${c.datos.saca ? `Saca del ${corta(c.datos.saca)}` : `Pagada el ${corta(c.datos.pagada)}`}: ${x.total == null ? 'falta algo' : `han quedado ${euros(x.total)}`}`, nota: `${c.quien} · pagada el ${hora(c.datos.pagada)} · contado el ${hora(c.datos.cuando)}`, detalle: pintarCorte(x, hechos.slice(i + 1).find((y) => !y.varios)?.datos, c.datos.cuadra, contadoTarde(c.datos)), botones: (corregir) => [boton('Corregir', () => corregir()), quitar(c.clave)] }; }),
@@ -271,9 +273,9 @@ function corte(cont) {
         hay = [...new Set([...sabe, ...(con.has(ctx.hoy) ? [] : [ctx.hoy])])].sort(), cuando = v.cuando ?? ctx.ahora;
       const { H, B, campos, pon } = maquinasYBancos(v, true);
       return conDias(formulario({
-        saca: { titulo: 'El pago', texto: '¿Qué saca se ha pagado?', tipo: 'uno', ops: [['', 'Elige una'], ...hay.map((f) => [f, `La ${f === ctx.hoy ? 'de hoy,' : 'del'} ${larga(f)}`]), ['otra', 'Una que no está apuntada']], valor: v.saca ?? (clave ? 'otra' : sinCorte?.[0] ?? (toca && toca <= ctx.hoy ? toca : sabe.length || con.has(ctx.hoy) ? '' : ctx.hoy)) },
-        pagada: { texto: '¿Cuándo se pagó?', tipo: 'momento', valor: v.pagada ?? sinCorte?.[1] ?? '', nota: 'Desde ese momento, lo que entra ya es para la siguiente.' },
-        cuando: { titulo: 'El dinero que ha quedado', texto: '¿Cuándo se ha contado?', tipo: 'momento', valor: cuando, nota: 'Lo mejor es nada más pagar. Si se hace más tarde, también vale.' },
+        saca: { titulo: 'El pago', texto: '¿Qué saca se ha pagado?', tipo: 'uno', ops: [['', 'Elige una'], ...hay.map((f) => [f, `La que se ha pagado ${f === ctx.hoy ? 'hoy,' : 'el'} ${larga(f)}`]), ['otra', 'Una que no está apuntada']], valor: v.saca ?? (clave ? 'otra' : sinCorte?.[0] ?? (toca && toca <= ctx.hoy ? toca : sabe.length || con.has(ctx.hoy) ? '' : ctx.hoy)) },
+        pagada: { texto: '¿A qué hora se pagó? Solo si lo sabes', tipo: 'momento', valor: v.pagada ?? sinCorte?.[1] ?? '', nota: 'En blanco vale: cuenta como pagada esa mañana, al abrir.' },
+        cuando: { titulo: 'El dinero que ha quedado', texto: '¿Cuándo has contado ese dinero?', tipo: 'momento', valor: cuando, nota: 'Lo mejor es nada más pagar. Si se hace más tarde, también vale.' },
         cajas: { texto: '¿Qué cajas están dentro de lo contado?', tipo: 'uno', ops: ops(cuando), valor: estaba(v), nota: 'Si en un sitio no ha quedado nada, pon 0.' },
         vendido: VENDIDO(v),
         ...(clave ? {} : { supone: { dices: tieneQueQuedar } }),
@@ -281,17 +283,17 @@ function corte(cont) {
         ...campos({ hucha: 'Las huchas, sin recoger', banco: 'Los bancos, después de pagar', ojoHucha: 'Si se ha recogido después, pon lo que quede de verdad.', ojoBanco: 'Si es de antes de pagar, mira el de ahora en el banco.' }),
       }, (x, cuenta) => {
         if (!x.saca) return 'Di qué saca se ha pagado';
-        if (!x.pagada) return 'Pon cuándo se pagó';
-        if (x.pagada > ctx.ahora) return 'El momento del pago todavía no ha llegado';
-        const saca = x.saca === 'otra' ? null : x.saca; if (saca && hechos.some((c) => c.clave !== clave && c.datos.saca === saca)) return 'Esa saca ya tiene su corte cero. Corrige ese';
+        const saca = x.saca === 'otra' ? null : x.saca, pagada = x.pagada || alAbrir(saca ?? dia(x.cuando ?? ctx.ahora), x.cuando ?? ctx.ahora);
+        if (pagada > ctx.ahora) return 'El momento del pago todavía no ha llegado';
+        if (saca && hechos.some((c) => c.clave !== clave && c.datos.saca === saca)) return 'Esa saca ya tiene su corte cero. Corrige ese';
         const { fallo, datos } = contado(x, QUEDA); if (fallo) return fallo;
-        if (x.cuando < x.pagada) return 'El dinero hay que contarlo después de pagar. Mira las dos horas';
-        const nuevo = { saca, pagada: x.pagada, ...datos, huchas: pon(H, 'maquina', 'h', x), bancos: pon(B, 'texto', 'b', x), ...conCuenta(cuenta, H) }, c = clave ? recuadra(v, nuevo) : cuadraTrasPagar(ctx.d, ctx.r, nuevo),
+        if (x.cuando < pagada) return 'El dinero hay que contarlo después de pagar. Mira las dos horas';
+        const nuevo = { saca, pagada, ...datos, huchas: pon(H, 'maquina', 'h', x), bancos: pon(B, 'texto', 'b', x), ...conCuenta(cuenta, H) }, c = clave ? recuadra(v, nuevo) : cuadraTrasPagar(ctx.d, ctx.r, nuevo),
           debia = clave ? v.pagado : saca && ctx.d.saca?.pago === saca ? loDebido(ctx.r) : null; // lo que se ha pagado se queda con el corte: luego ya no está en la cuenta
         return guardar([[clave ?? nuevaClave('corte'), { ...nuevo, ...(debia != null ? { pagado: debia } : {}), ...conComparacion(c, clave, v, true) }]]);
       }, { dejar, boton: 'Guardar el corte cero', ...(clave ? {} : { medias: 'corte' }) }));
     } });
-  cont.append(el('p', 'nota', 'Una hucha o un banco en blanco cuenta como dato que falta. El tabaco sale solo de los archivos de ese día: el listado de productos y el informe de valor de las máquinas.'));
+  cont.append(el('p', 'nota', 'Una hucha o un banco en blanco cuenta como dato que falta. El tabaco sale solo de dos archivos: el listado de productos de la noche de antes de pagar y el informe de valor de las máquinas de ese día. El listado de esa mañana no vale: Strator ya le ha sumado la saca que llega.'));
 }
 
 const cambio = (cont) => cont.append(formulario({ importe: { texto: 'Cambio que no se toca', tipo: 'euros', valor: dato(ctx.v, 'cambio')?.importe, nota: 'Lo que se deja siempre en los cajones para dar cambio. Sin los tubos de las máquinas. Se quita del recuento solo si se contó.' } },

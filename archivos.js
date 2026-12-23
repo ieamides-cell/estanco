@@ -169,14 +169,16 @@ function productos(filas, nombre) {
 }
 
 // Lo que hay en la tienda, a precio de venta. Solo el tabaco si el listado permite separarlo; si no, lo que sirve Logista; si no, todo.
-const TABACO = ['Rubios', 'Negros', 'Liar', 'Pipa', 'Mascar', 'Puritos', 'Cigarritos-cigarros Nacional', 'Otras Labores De Tabaco'];
-function existencias(filas) {
+const TABACO = ['Rubios', 'Negros', 'Liar', 'Pipa', 'Mascar', 'Puritos', 'Medios', 'Cigarritos-cigarros Nacional', 'Grandes-cigarros Nacional', 'Otras Labores De Tabaco'];
+// El nombre dice cuándo se sacó («… 20261222-2112.csv»). La fecha del archivo no vale siempre: al copiarlo puede cambiar.
+function existencias(filas, nombre) {
   const [cab, ...ps] = filas, c = (t) => cab.indexOf(t), negocio = c('Negocio'), familia = c('Familia'), prov = c('Proveedor'), precio = c('Precio de venta'), stock = c('Stock');
   const de = negocio >= 0 && ps.some((p) => p[negocio] === 'Tabaco') ? 'tabaco' : familia >= 0 && ps.some((p) => TABACO.includes(p[familia])) ? 'tabaco' : prov >= 0 && ps.some((p) => p[prov] === 'Logista') ? 'logista' : 'todo';
   const es = (p) => (de === 'todo' ? true : de === 'logista' ? p[prov] === 'Logista' : negocio >= 0 && ps.some((x) => x[negocio] === 'Tabaco') ? p[negocio] === 'Tabaco' : TABACO.includes(p[familia]));
-  // Unas existencias negativas son un fallo de Strator: no se restan.
-  const hay = ps.filter(es).map((p) => [centimos(p[precio]), Number((p[stock] ?? '').replace(/[\s.]/g, '').replace(',', '.'))]).filter(([, n]) => !(n <= 0)), valor = precio < 0 || hay.some(([p, n]) => p == null || Number.isNaN(n)) ? null : suma(hay.map(([p, n]) => Math.round(p * n)));
-  return { tipo: 'listado', foto: true, clave: 'listado', datos: { productos: ps.length, valor, de }, texto: `Existencias de la tienda: ${ps.length} productos` };
+  // En negativo está lo prestado: se vendió sin tenerlo y hay que devolverlo. Se resta, y se dice cuánto se debe (S30).
+  const hay = ps.filter(es).map((p) => [centimos(p[precio]), Number((p[stock] ?? '').replace(/[\s.]/g, '').replace(',', '.'))]).filter(([, n]) => n !== 0), deben = -suma(hay.filter(([, n]) => n < 0).map(([, n]) => n)), valor = precio < 0 || hay.some(([p, n]) => p == null || Number.isNaN(n)) ? null : suma(hay.map(([p, n]) => Math.round(p * n)));
+  const m = nombre.match(/ (\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)\D/), cuando = m && `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}`;
+  return { tipo: 'listado', foto: true, clave: 'listado', ...(cuando && !Number.isNaN(Date.parse(cuando)) ? { cuando } : {}), datos: { productos: ps.length, valor, de, ...(deben ? { deben } : {}) }, texto: `Existencias de la tienda: ${ps.length} productos` };
 }
 
 async function identificar(bytes, nombre, modificado, turnos) {
@@ -203,7 +205,7 @@ async function identificar(bytes, nombre, modificado, turnos) {
   // Las columnas de los listados se eligen en Strator: se miran las que importan, no el orden.
   const filas = csv(bytes), cab = filas[0] ?? [], trae = (...ts) => ts.every((t) => cab.includes(t));
   if (trae('Ref.', 'Descripción', 'Cantidad UV')) return { tipo: 'pedido', datos: { productos: filas.length - 1 }, texto: `Pedido a Logista: ${filas.length - 1} productos. No dice cuánto cuesta` };
-  if (trae('Ref.', 'Descripción', 'Stock')) return existencias(filas);
+  if (trae('Ref.', 'Descripción', 'Stock')) return existencias(filas, nombre);
   if (trae('Producto', 'Ventas producto', 'Última venta')) return productos(filas, nombre);
   if (trae('Clase', 'Día', 'Qué es')) return calendarioDe(bytes);
   return null;
