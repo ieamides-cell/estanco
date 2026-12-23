@@ -37,10 +37,10 @@ function tarjeta() {
   const c = $('persona'), si = ctx.verdad && (preguntando || ctx.persona === undefined); c.hidden = !si && !dicho; if (c.hidden) return;
   if (!si) { $('filasPersona').replaceChildren(el('p', '', dicho), el('p', 'nota', 'Se cambia abajo, en «Aparatos y contraseña».'), boton('Vale', () => { dicho = ''; tarjeta(); })); return; }
   if ($('otraPersona') === document.activeElement || $('otraPersona')?.value) return; // se está escribiendo
-  const bs = el('div', 'botones'), f = el('form', 'dentro'), l = el('label', '', ctx.nombres.length ? 'Otro nombre' : 'Tu nombre'), i = el('input'), ok = el('button', 'suave', 'Es mío');
+  const bs = el('div', 'botones'), f = el('form', 'dentro'), l = el('label', '', ctx.nombres.length ? 'Otro nombre' : 'Tu nombre'), i = el('input'), ok = el('button', 'suave', 'Es mío'), falta = el('p', 'aviso'); falta.setAttribute('role', 'status');
   bs.append(...ctx.nombres.map((n) => boton(`De ${n}`, () => decir(n))), boton('Lo usamos varios', () => decir('')));
-  i.id = l.htmlFor = 'otraPersona'; i.autocomplete = 'off'; i.maxLength = 40; ok.type = 'submit'; f.append(l, i, ok);
-  f.addEventListener('submit', (e) => { e.preventDefault(); const n = i.value.trim(); if (n) { i.value = ''; i.blur(); decir(ctx.nombres.find((x) => mismo(x) === mismo(n)) ?? n); } });
+  i.id = l.htmlFor = 'otraPersona'; i.autocomplete = 'off'; i.maxLength = 40; ok.type = 'submit'; f.append(l, i, ok, falta); i.addEventListener('input', () => { falta.textContent = ''; });
+  f.addEventListener('submit', (e) => { e.preventDefault(); const n = i.value.trim(); if (!n) { falta.textContent = 'Escribe antes tu nombre en la casilla'; i.focus(); } else { i.value = ''; i.blur(); decir(ctx.nombres.find((x) => mismo(x) === mismo(n)) ?? n); } });
   $('filasPersona').replaceChildren(el('h2', '', '¿De quién es este aparato?'), el('p', 'nota', 'Así no hay que poner el nombre cada vez.'), bs, f, ...(preguntando && ctx.persona !== undefined ? [boton('Dejarlo como está', () => { preguntando = false; tarjeta(); })] : []));
 }
 // Al arrancar, una vez. Aparte, porque hay pruebas que cargan esta pieza sin la pantalla.

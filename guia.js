@@ -17,6 +17,7 @@ export const GUIA = [
   ['Ver las sacas en el calendario del teléfono', ['Hazlo en el ordenador: desde el móvil, Google no deja.', 'En «Próximos días», toca «Llevar a Google Calendar» y sigue los pasos.', 'Solo lleva los días de las sacas y las fiestas. Ningún importe.'], ['agenda', 'Ver los próximos días']],
   ['Hay clientes delante', ['Arriba del todo, toca «Tapar cifras». Para verlas otra vez, toca «Ver cifras».'], ['inicio', 'Ir arriba']],
   ['No hay internet', ['Se puede apuntar igual. Se queda guardado en este aparato y se manda a los demás cuando vuelva.', 'Los tickets también: suben a Drive solos en cuanto haya conexión.'], null],
+  ['Pone que hay una actualización pendiente', ['Guarda lo que tengas a medias.', 'Toca «Actualizar». Se bloquea unos segundos, se cierra y se abre sola.', 'Pon tu contraseña y sigue. Lo apuntado sigue ahí.'], null],
   ['He cerrado a medio contar', ['Abre otra vez con tu contraseña. Lo que estabas contando sigue ahí un día entero.'], null],
 ];
 $('filasGuia').replaceChildren(...GUIA.map(([que, pasos, a]) => {
