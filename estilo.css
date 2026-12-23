@@ -68,7 +68,7 @@ summary { cursor: pointer; }
 #entrada li.error b { color: var(--rojo); }
 #entrada li.repetido, #entrada li.viejo, #entrada li.aparte, #entrada li.desconocido { color: var(--gris); }
 #entrada li small { display: block; color: var(--gris); font-size: 13px; }
-#resumenMano, #resumenTickets, #resumenAparatos, #resumenCopia, #resumenConexion, #resumenActuales, #resumenCamino, #resumenEnsayo, #resumenDifs, #resumenSemana, #resumenAgenda, #resumenDonde, #resumenMotor, #resumenDesde, #resumenGuia, #resumenUltimo { display: block; font-weight: 400; font-size: 14px; }
+#resumenMano, #resumenTickets, #resumenAparatos, #resumenCopia, #resumenConexion, #resumenActuales, #resumenCamino, #resumenEnsayo, #resumenDifs, #resumenSemana, #resumenAgenda, #resumenDonde, #resumenMotor, #resumenDesde, #resumenGuia, #resumenDeja, #resumenUltimo { display: block; font-weight: 400; font-size: 14px; }
 #filasMano { border-top: 1px solid var(--raya); margin-top: 8px; }
 .fila > summary { list-style: none; align-items: baseline; }
 .fila > summary::-webkit-details-marker { display: none; }
@@ -107,7 +107,7 @@ input:disabled { background: var(--fondo); color: var(--gris); }
 .cuerpo .linea { align-items: center; }
 .cual { margin-top: 12px; }
 .cual legend { font-weight: 600; }
-#resumenCamino, #resumenEnsayo, #resumenDifs, #resumenSemana, #resumenAgenda, #resumenDonde, #resumenMotor, #resumenDesde, #resumenGuia, #resumenUltimo { color: var(--gris); }
+#resumenCamino, #resumenEnsayo, #resumenDifs, #resumenSemana, #resumenAgenda, #resumenDonde, #resumenMotor, #resumenDesde, #resumenGuia, #resumenDeja, #resumenUltimo { color: var(--gris); }
 #resumenUltimo.nuevo, #filasUltimo .nuevo { color: var(--violeta); font-weight: 600; }
 #filasUltimo { list-style: none; margin: 0; padding: 0; }
 #filasUltimo .cuanto { white-space: nowrap; }
@@ -198,9 +198,16 @@ button.tarea::after { content: '›'; margin-left: auto; color: var(--violeta); 
 #barra button:active { background: var(--claro); }
 #barra svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 html.letra main { zoom: 1.18; }
-html.tapado :is(#filasUltimo .cuanto, #filasGemelos .cuanto, #resumenDesde, #filasDesde .cuanto, #filasDesde .nota, #resumenDonde, #resumenMotor, #filasMotor small, #filasMotor .cuanto, #filasDonde .cuanto, #filasPiezas .cuanto, #filasPagar, #filasCiclo .cuanto, #filasCiclo small, #filasPasadas .cuanto, #filasPasadas small, .supone .cuanto, .cuadra, .montones li span, #cifra, #cifra2, #sin, #ritmo, #segun .linea > span:last-child, #avisos li, #textoParte p, #manana, .tarea small, #lineas strong, #lineas small, #lineas h2 > span:last-child, #filasCamino .cuanto, #filasCamino small, #resumenCamino, #resumenDifs, #filasDifs .linea, #resumenSemana, #filasSemana, #dibujoCamino, #saleEnsayo, #camposEnsayo label, .fila > summary > span:last-child, .cuerpo .linea > :last-child, .cuerpo .puestos, #resumenActuales, #faltanCuenta) { filter: blur(9px); user-select: none; }
+html.tapado :is(#filasUltimo .cuanto, #filasGemelos .cuanto, #resumenDesde, #filasDesde .cuanto, #filasDesde .nota, #resumenDonde, #resumenMotor, #filasMotor small, #filasMotor .cuanto, #filasDonde .cuanto, #filasPiezas .cuanto, #filasPagar, #filasCiclo .cuanto, #filasCiclo small, #filasPasadas .cuanto, #filasPasadas small, .supone .cuanto, .cuadra, .montones li span, #cifra, #cifra2, #sin, #ritmo, #segun .linea > span:last-child, #avisos li, #textoParte p, #manana, .tarea small, #lineas strong, #lineas small, #lineas h2 > span:last-child, #filasCamino .cuanto, #filasCamino small, #resumenCamino, #resumenDifs, #filasDifs .linea, #resumenSemana, #filasSemana, #resumenDeja, #filasDeja, #dibujoCamino, #saleEnsayo, #camposEnsayo label, .fila > summary > span:last-child, .cuerpo .linea > :last-child, .cuerpo .puestos, #resumenActuales, #faltanCuenta) { filter: blur(9px); user-select: none; }
 html.tapado #cifra { filter: blur(16px); }
 #agenda .linea small { display: block; }
+#filasDeja select { margin-top: 8px; }
+#filasDeja ol { margin: 8px 0; padding: 0; list-style: none; }
+#filasDeja li { padding: 8px 0 10px; border-bottom: 1px solid var(--raya); }
+#filasDeja .linea { padding: 0 0 6px; border: 0; }
+#filasDeja .via i { display: block; height: 8px; border-radius: 0 4px 4px 0; background: var(--violeta); }
+#filasDeja li > small { display: block; margin-top: 4px; font-size: 14px; }
+#filasDeja button:disabled { opacity: .5; }
 #agenda .saca { color: var(--violeta); font-weight: 700; }
 #agenda .fiesta { color: var(--fiesta); font-weight: 700; }
 #agenda .dia-cerrado > div:first-child > div { color: var(--gris); }

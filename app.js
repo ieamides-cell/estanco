@@ -17,6 +17,7 @@ import './guia.js';
 import { pintarUltimo, olvidarUltimo } from './ultimo.js';
 import { pintarGemelos } from './gemelos.js';
 import { fotoDe, ponerFotos, pintarDesde, olvidarDesde } from './desde.js';
+import { pintarDeja, olvidarDeja } from './deja.js';
 import { prepararQuien, pintarQuien, ponQuien, pedirQuien, quienHecho, olvidarQuien } from './quien.js';
 import { personas } from './personas.js';
 import { PROGRAMA, pintarVersion, vigilarVersion } from './version.js';
@@ -197,7 +198,7 @@ async function pintar(estado) {
   pintarTickets({ vivas: () => (maestra ? [{ familia: llave.familia, maestra }, ...familia.antes] : []), recordar: async (q) => { if (mia && mia.quien !== q) { mia.quien = q; await guardarMia(); } } });
   pintarQuien({ persona: mia.persona, ultimo: mia.quien, nombres: personas(contenidos()), verdad: deVerdad(), guardar: async (n) => { mia.persona = n; await guardarMia(); await pintar(); ponerAlDia(); } });
   if (!d) { // Aparato recién conectado: sin datos no se enseña ninguna cifra
-    pintarMirar(null); pintarHoy(null); pintarDonde(null); pintarMotor(null); pintarUltimo(null); pintarDesde(null); pintarGemelos(null);
+    pintarMirar(null); pintarHoy(null); pintarDonde(null); pintarMotor(null); pintarUltimo(null); pintarDesde(null); pintarGemelos(null); pintarDeja(null);
     for (const i of ['titulo', 'sin', 'fecha']) $(i).textContent = ''; for (const i of ['lineas', 'segun', 'avisos']) $(i).replaceChildren(); $('avisos').hidden = true;
     $('cifra').textContent = 'Aún no han llegado los datos'; $('cifra2').textContent = puerta.hayAlmacen ? 'Saldrán cuando este aparato se ponga al día con los demás' : 'Este aparato no está conectado con los demás'; return;
   }
@@ -235,6 +236,7 @@ async function pintar(estado) {
   const motor = pintarMotor(deVerdad() ? { base: aMano(base(), manuales(), cal.hoy, cal.v), lecturas: cal.lecturas, v: cal.v, ahora: d.ahora, hoy: cal.hoy, apuntes: apuntes(), r } : null);
   pintarHoy({ d, r, apuntes: apuntes(), v: cal.v, cal, motor, falta: deVerdad() ? faltan(lecturas(), cal.hoy, base().ajustes, cal.v) : null }); pintarAgenda(cal); pintarDonde(deVerdad() ? { d, r, v: cal.v, ls: lecturas() } : null);
   pintarGemelos(deVerdad() ? { v: cal.v, hoy: cal.hoy, guardar: guardarMano, quien: () => mia.persona || $('quienMano').value.trim() || mia.quien || 'Sin decir' } : null);
+  pintarDeja(deVerdad() ? cal : null);
   guardarFotos(pintarDesde(deVerdad() ? fotoDe(d, r) : null));
   pintarUltimo(deVerdad() ? { contenidos: contenidos(), manuales: manuales(), apuntes: apuntes(), lecturas: lecturas(), ahora: new Date().toISOString(), hoy: cal.hoy } : null);
   pintarCambiada();
@@ -371,7 +373,7 @@ async function guardarFotos(f) {
 function bloquear() {
   apartar(); olvidarCompartido();
   soltar?.(); soltar = null; puerta.cerrar(); olvidarConexion(); $('conectarAbrir').hidden = true; olvidarAparatos(); olvidarRespaldo(); olvidarTickets(); olvidarCarpeta(); aviso('recuperado', '', true); $('formCambiada').hidden = true; $('formCambiada').reset(); aviso('avisoCambiada'); familia = null; cambios = []; viejas = [];
-  cierre = null; maestra = null; mia = null; otras = new Map(); olvidarMano(); olvidarMirar(); pintarHoy(null); olvidarAgenda(); olvidarDonde(); olvidarMotor(); olvidarUltimo(); olvidarDesde(); pintarGemelos(null); pintarVersion(null); olvidarQuien(); contar.vaciar(); $('cajaMotivo').replaceChildren(); $('cajaMotivo').hidden = true;
+  cierre = null; maestra = null; mia = null; otras = new Map(); olvidarMano(); olvidarMirar(); pintarHoy(null); olvidarAgenda(); olvidarDonde(); olvidarMotor(); olvidarUltimo(); olvidarDesde(); olvidarDeja(); pintarGemelos(null); pintarVersion(null); olvidarQuien(); contar.vaciar(); $('cajaMotivo').replaceChildren(); $('cajaMotivo').hidden = true;
   for (const i of ['lineas', 'segun', 'leidos', 'faltanCuenta', 'faltanResto', 'faltanTitulo']) $(i).replaceChildren();
   for (const d of document.querySelectorAll('#principal details')) d.open = false;
   $('vistos').hidden = true;

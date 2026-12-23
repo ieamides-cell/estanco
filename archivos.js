@@ -149,12 +149,23 @@ function pendientes(filas, creado) {
   return { tipo: 'pendientes', foto: true, clave: 'pendientes', cuando: creado, datos: { recibos }, texto: recibos.length ? `Recibos pendientes del banco: ${recibos.length}, ${euros(suma(recibos.map((r) => r.importe)))}` : 'Recibos pendientes del banco: ninguno' };
 }
 
+// Lo que deja cada producto: [referencia, beneficio, vendidos, nombre, si Strator le da más beneficio que venta]. El nombre, solo en los primeros:
+// los demás se guardan sin él para no engordar la caja. Vendido y sin beneficio no es un cero: no se sabe, y va aparte en `sin`.
+const CON_NOMBRE = 30;
+function loQueDeja(lista, { v, b, r, q, n }) {
+  const sin = [0, 0], p = [];
+  for (const f of lista) {
+    const deja = centimos(f[b]), venta = centimos(f[v]) ?? 0, ref = f[r] ?? '', n1 = Number(String(f[q] ?? '').replace(/[\s.]/g, '').replace(',', '.')) || 0;
+    if (deja) p.push([ref, deja, n1, f[n].slice(0, 48), ...(venta > 0 && deja > venta ? [1] : [])]); else if (venta) { sin[0] += 1; sin[1] += venta; }
+  }
+  return { p: p.sort((x, y) => y[1] - x[1]).map((x, i) => (i < CON_NOMBRE || !x[0] || x[4] ? x : x.slice(0, 3))), sin };
+}
 function productos(filas, nombre) {
-  const [v, u] = ['Ventas producto', 'Última venta'].map((t) => filas[0].indexOf(t)), lista = filas.slice(1), m = nombre.match(/_(\d{8})_(\d{8})_\d{8}_/);
+  const [v, u, b, r, q, n] = ['Ventas producto', 'Última venta', 'Beneficio producto', 'Ref.', 'Cantidad', 'Producto'].map((t) => filas[0].indexOf(t)), lista = filas.slice(1), m = nombre.match(/_(\d{8})_(\d{8})_\d{8}_/);
   const f8 = (t) => `${t.slice(0, 4)}-${t.slice(4, 6)}-${t.slice(6)}`, ultima = lista.map((f) => barras(f[u])).filter(Boolean).sort().at(-1);
   exige(lista.length && ultima, 'Está vacío');
   const [desde, hasta] = m ? [f8(m[1]), f8(m[2])] : [dia(ultima), dia(ultima)], total = suma(lista.map((f) => centimos(f[v]) ?? 0));
-  return { tipo: 'productos', clave: `productos|${desde}|${hasta}`, datos: { desde, hasta, total }, texto: `Ventas por producto ${tramo(desde, hasta)}: ${euros(total)}` };
+  return { tipo: 'productos', clave: `productos|${desde}|${hasta}`, datos: { desde, hasta, total, ...(b < 0 ? {} : { deja: loQueDeja(lista, { v, b, r, q, n }) }) }, texto: `Ventas por producto ${tramo(desde, hasta)}: ${euros(total)}` };
 }
 
 // Lo que hay en la tienda, a precio de venta. Solo el tabaco si el listado permite separarlo; si no, lo que sirve Logista; si no, todo.
@@ -212,12 +223,13 @@ export async function leerArchivos(archivos, lecturas, turnos) {
     const di = (estado, texto) => res.push({ archivo: f.name, estado, texto });
     try {
       if (f.size > MAXIMO) { di('desconocido', 'Es demasiado grande para ser uno de los de cada mañana'); continue; }
-      const bytes = new Uint8Array(await f.arrayBuffer()), id = await huella(bytes), todas = [...lecturas, ...nuevas];
-      if (todas.some((l) => l.id === id)) { di('repetido', nuevas.some((l) => l.id === id) ? 'Es igual que otro de los que acabas de meter' : 'Ya estaba metido'); continue; }
+      const bytes = new Uint8Array(await f.arrayBuffer()), id = await huella(bytes), todas = [...lecturas, ...nuevas], ya = todas.filter((l) => l.id === id || l.id === `${id}+`);
+      // Un informe por producto metido antes de guardar lo que deja cada uno (N33) se puede volver a meter: entra con otra marca.
+      if (ya.some((l) => l.tipo !== 'productos' || l.datos.deja)) { di('repetido', nuevas.some((l) => l.id === id) ? 'Es igual que otro de los que acabas de meter' : 'Ya estaba metido'); continue; }
       const modificado = new Date(f.lastModified), r = await identificar(bytes, f.name, modificado, turnos);
       if (!r) { di('desconocido', 'No es de los de cada mañana. No lo he usado'); continue; }
       if (r.aparte) { di('aparte', r.aparte); continue; }
-      const { texto, nota, ...l } = { clave: `${r.tipo}|${id}`, ...r, id, cuando: r.cuando ?? aLocal(modificado), leido: new Date().toISOString() };
+      const { texto, nota, ...l } = { clave: `${r.tipo}|${id}`, ...r, id: ya.length ? `${id}+` : id, cuando: r.cuando ?? aLocal(modificado), leido: new Date().toISOString() };
       const antes = vigentes(todas).get(l.clave), igual = antes && JSON.stringify(antes.datos) === JSON.stringify(l.datos);
       if (igual && (!l.foto || l.cuando <= antes.cuando)) { di('repetido', `${texto}. Ya tenía los mismos datos`); continue; }
       if (antes && l.cuando < antes.cuando) { di('viejo', `${texto}. Ya tengo uno más nuevo`); continue; }
