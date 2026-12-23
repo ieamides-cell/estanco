@@ -4,6 +4,7 @@ import { euros, dia, sumarDias, diasEntre, corta } from './dinero.js';
 import { claveRecibo, claveConcepto, festivo } from './mano.js';
 import { calendarioDe } from './calendario.js';
 import { empieza, excel, paginasPdf, enColumnas, csv } from './leer.js';
+import { claseBanco, apuntesNuevos } from './movimientos.js';
 
 const MAXIMO = 10_000_000;
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
@@ -133,7 +134,7 @@ function ventasMaquinas(filas, perdidas) {
 
 function banco(filas, creado) {
   const cab = filas[2], [imp, sal, num, tipo] = ['Importe', 'Saldo', 'Nro. Apunte', 'Tipo movimiento'].map((t) => cab.indexOf(t)), cuenta = filas[1][1].replace(/\s/g, '').slice(-4);
-  const movs = filas.slice(3).filter((f) => f[num]).map((f) => ({ dia: deExcel(f[0]), importe: centimos(f[imp]), saldo: centimos(f[sal]), n: +f[num], bizum: /^abono bizum/i.test(f[tipo] ?? ''), cajero: /^ingreso en cajero/i.test(f[tipo] ?? ''), efectivo: /^ingreso en efectivo/i.test(f[tipo] ?? '') })).sort((a, b) => b.n - a.n);
+  const movs = filas.slice(3).filter((f) => f[num]).map((f) => ({ dia: deExcel(f[0]), importe: centimos(f[imp]), saldo: centimos(f[sal]), n: +f[num], clase: claseBanco(f[tipo]), bizum: /^abono bizum/i.test(f[tipo] ?? ''), cajero: /^ingreso en cajero/i.test(f[tipo] ?? ''), efectivo: /^ingreso en efectivo/i.test(f[tipo] ?? '') })).sort((a, b) => b.n - a.n);
   exige(movs.length && movs.every((m) => m.importe != null && m.saldo != null), 'No trae saldo');
   exige(movs.every((m, i) => !movs[i + 1] || m.saldo === movs[i + 1].saldo + m.importe), 'Los saldos no van seguidos: falta algún movimiento');
   // De los Bizum recibidos y del efectivo ingresado se guarda cuánto entró cada día. Ni quién ni para qué.
@@ -141,7 +142,7 @@ function banco(filas, creado) {
   for (const m of movs) for (const [k, o] of [['bizum', bizum], ['efectivo', ingresos], ['cajero', cajero]]) if (m[k] && m.importe > 0) o[m.dia] = (o[m.dia] ?? 0) + m.importe;
   // Si un día entraron varios Bizum, también cada importe suelto, para poder decir que uno no es una venta (S24).
   const bizums = {}; for (const f of Object.keys(bizum)) { const xs = movs.filter((m) => m.bizum && m.importe > 0 && m.dia === f); if (xs.length > 1) bizums[f] = xs.map((m) => m.importe); }
-  return { tipo: 'banco', foto: true, clave: `banco|${cuenta}`, cuando: creado, datos: { cuenta, importe: movs[0].saldo, ultimo: movs[0].dia, bizum, bizums, ingresos, cajero }, texto: `Banco, cuenta ···${cuenta}: ${euros(movs[0].saldo)}. Último movimiento, el ${corta(movs[0].dia)}` };
+  return { tipo: 'banco', foto: true, clave: `banco|${cuenta}`, cuando: creado, datos: { cuenta, importe: movs[0].saldo, ultimo: movs[0].dia, bizum, bizums, ingresos, cajero }, apuntes: movs.map((m) => [m.n, m.dia, m.importe, m.saldo, m.clase]).reverse(), texto: `Banco, cuenta ···${cuenta}: ${euros(movs[0].saldo)}. Último movimiento, el ${corta(movs[0].dia)}` };
 }
 
 function pendientes(filas, creado) {
@@ -161,11 +162,13 @@ function loQueDeja(lista, { v, b, r, q, n }) {
   return { p: p.sort((x, y) => y[1] - x[1]).map((x, i) => (i < CON_NOMBRE || !x[0] || x[4] ? x : x.slice(0, 3))), sin };
 }
 function productos(filas, nombre) {
-  const [v, u, b, r, q, n] = ['Ventas producto', 'Última venta', 'Beneficio producto', 'Ref.', 'Cantidad', 'Producto'].map((t) => filas[0].indexOf(t)), lista = filas.slice(1), m = nombre.match(/_(\d{8})_(\d{8})_\d{8}_/);
+  const [v, u, b, r, q, n] = ['Ventas producto', 'Última venta', 'Beneficio producto', 'Ref.', 'Cantidad', 'Producto'].map((t) => filas[0].indexOf(t)), a = filas[0].indexOf('Actividad'), lista = filas.slice(1), m = nombre.match(/_(\d{8})_(\d{8})_\d{8}_/);
   const f8 = (t) => `${t.slice(0, 4)}-${t.slice(4, 6)}-${t.slice(6)}`, ultima = lista.map((f) => barras(f[u])).filter(Boolean).sort().at(-1);
   exige(lista.length && ultima, 'Está vacío');
   const [desde, hasta] = m ? [f8(m[1]), f8(m[2])] : [dia(ultima), dia(ultima)], total = suma(lista.map((f) => centimos(f[v]) ?? 0));
-  return { tipo: 'productos', clave: `productos|${desde}|${hasta}`, datos: { desde, hasta, total, ...(b < 0 ? {} : { deja: loQueDeja(lista, { v, b, r, q, n }) }) }, texto: `Ventas por producto ${tramo(desde, hasta)}: ${euros(total)}` };
+  // Cuánto se vendió de cada actividad de Strator: con eso se reparten las ventas en el libro.
+  const act = {}; if (a >= 0) for (const f of lista) { const i = centimos(f[v]); if (i) act[f[a] ?? ''] = (act[f[a] ?? ''] ?? 0) + i; }
+  return { tipo: 'productos', clave: `productos|${desde}|${hasta}`, datos: { desde, hasta, total, ...(a < 0 ? {} : { act }), ...(b < 0 ? {} : { deja: loQueDeja(lista, { v, b, r, q, n }) }) }, texto: `Ventas por producto ${tramo(desde, hasta)}: ${euros(total)}` };
 }
 
 // Lo que hay en la tienda, a precio de venta. Solo el tabaco si el listado permite separarlo; si no, lo que sirve Logista; si no, todo.
@@ -225,16 +228,19 @@ export async function leerArchivos(archivos, lecturas, turnos) {
     const di = (estado, texto) => res.push({ archivo: f.name, estado, texto });
     try {
       if (f.size > MAXIMO) { di('desconocido', 'Es demasiado grande para ser uno de los de cada mañana'); continue; }
-      const bytes = new Uint8Array(await f.arrayBuffer()), id = await huella(bytes), todas = [...lecturas, ...nuevas], ya = todas.filter((l) => l.id === id || l.id === `${id}+`);
-      // Un informe por producto metido antes de guardar lo que deja cada uno (N33) se puede volver a meter: entra con otra marca.
-      if (ya.some((l) => l.tipo !== 'productos' || l.datos.deja)) { di('repetido', nuevas.some((l) => l.id === id) ? 'Es igual que otro de los que acabas de meter' : 'Ya estaba metido'); continue; }
+      const bytes = new Uint8Array(await f.arrayBuffer()), id = await huella(bytes), todas = [...lecturas, ...nuevas], ya = todas.filter((l) => l.id.replace(/\++$/, '') === id), banco = ya.some((l) => l.tipo === 'banco');
+      // Metido con una versión que guardaba menos cosas, se puede volver a meter. El informe por producto entra con otra marca; del banco, solo los movimientos que falten.
+      if (!banco && ya.some((l) => l.tipo !== 'productos' || (l.datos.deja && l.datos.act))) { di('repetido', nuevas.some((l) => l.id === id) ? 'Es igual que otro de los que acabas de meter' : 'Ya estaba metido'); continue; }
       const modificado = new Date(f.lastModified), r = await identificar(bytes, f.name, modificado, turnos);
       if (!r) { di('desconocido', 'No es de los de cada mañana. No lo he usado'); continue; }
       if (r.aparte) { di('aparte', r.aparte); continue; }
-      const { texto, nota, ...l } = { clave: `${r.tipo}|${id}`, ...r, id: ya.length ? `${id}+` : id, cuando: r.cuando ?? aLocal(modificado), leido: new Date().toISOString() };
+      const { texto, nota, apuntes, ...l } = { clave: `${r.tipo}|${id}`, ...r, id: `${id}${'+'.repeat(ya.length)}`, cuando: r.cuando ?? aLocal(modificado), leido: new Date().toISOString() };
+      // Los movimientos que no se tenían valen aunque el archivo sea antiguo o el saldo no haya cambiado.
+      const xs = apuntes ? apuntesNuevos(todas, l.datos.cuenta, apuntes, l.cuando) : []; if (xs.length) nuevas.push({ id: `${id}#`, tipo: 'apuntes', clave: `apuntes|${id}`, cuando: l.cuando, leido: l.leido, datos: { cuenta: l.datos.cuenta, xs } });
+      const mas = xs.length ? `. ${xs.length === 1 ? 'Un movimiento que no tenía' : `${xs.length} movimientos que no tenía`}` : ''; if (banco) { di(xs.length ? 'nuevo' : 'repetido', xs.length ? `${texto}${mas}` : 'Ya estaba metido'); continue; }
       const antes = vigentes(todas).get(l.clave), igual = antes && JSON.stringify(antes.datos) === JSON.stringify(l.datos);
-      if (igual && (!l.foto || l.cuando <= antes.cuando)) { di('repetido', `${texto}. Ya tenía los mismos datos`); continue; }
-      if (antes && l.cuando < antes.cuando) { di('viejo', `${texto}. Ya tengo uno más nuevo`); continue; }
+      if (igual && (!l.foto || l.cuando <= antes.cuando)) { di(mas ? 'nuevo' : 'repetido', `${texto}${mas || '. Ya tenía los mismos datos'}`); continue; }
+      if (antes && l.cuando < antes.cuando) { di(mas ? 'nuevo' : 'viejo', `${texto}. ${mas ? `Ya tengo uno más nuevo${mas}` : 'Ya tengo uno más nuevo'}`); continue; }
       nuevas.push(l); di(nota ? 'aparte' : antes && !l.foto ? 'cambia' : 'nuevo', antes && !l.foto ? `${texto}. Sustituye a lo que había` : texto);
     } catch (e) { di('error', e.cuadre ? `${e.message}. No lo he usado` : 'No se ha podido abrir. Descárgalo otra vez'); }
   }

@@ -4,6 +4,8 @@ import { vivos } from './mano.js';
 import { verCorte, QUEDA } from './corte.js';
 import { vigentes, turnoDe, claseDe, nombreClase, CLASES, ENTRAN, aLocal } from './archivos.js';
 import { dia, sumarDias } from './dinero.js';
+import { apuntesDe, nombreBanco } from './movimientos.js';
+import { REPARTO, reparto, diasRepartidos } from './libro.js';
 
 const local = (t) => (t?.endsWith('Z') ? aLocal(new Date(t)) : t);
 const puesta = (t) => { const l = local(t); return `${+l.slice(8, 10)}/${+l.slice(5, 7)}/${l.slice(0, 4)}`; };
@@ -98,6 +100,9 @@ function deArchivos({ lecturas, ajustes, d }) {
   pon('Bizum uno a uno', 'Día:dia|Cuenta (4 últimas cifras)|Importe:euros', [...sueltos].sort().flatMap(([c, xs]) => xs.map((x) => [...c.split('|'), x])));
   pon('Recibos pendientes', 'Sacado el:momento|Día:dia|Importe:euros|Concepto|Estado|¿Vale?', son('pendientes').flatMap((l) => l.datos.recibos.map((r) => [l.cuando, r.dia, r.importe, r.texto, r.estado, vale(l)])));
   pon('Ventas por producto', 'Desde:dia|Hasta:dia|Total:euros|¿Vale?', son('productos').map((l) => [l.datos.desde, l.datos.hasta, l.datos.total, vale(l)]));
+  const cuentas = apuntesDe(todas), dias = diasRepartidos(todas).reverse();
+  pon('Movimientos del banco', 'Cuenta (4 últimas cifras)|Apunte|Día:dia|Qué es|Importe:euros|Saldo:euros|Archivo del:momento', [...cuentas].flatMap(([c, xs]) => xs.map((x) => [c, x.n, x.dia, nombreBanco(x.clase, x.importe), x.importe, x.saldo, x.cuando])));
+  pon('Ventas repartidas', `Día:dia|${REPARTO.map(([, t]) => `${t}:euros`).join('|')}|Sin grupo:euros|Vendido en la tienda:euros|Tabaco a las máquinas:euros|Diferencia con los cierres:euros`, dias.map((f) => { const r = reparto(todas, f); return [f, ...REPARTO.map(([k]) => r.por[k]), r.raras.reduce((s, [, i]) => s + i, 0), r.total, r.maquinas, r.dif]; }));
   pon('Números de los Excel', 'Actual desde:dia|Libro|Clave|Concepto|Día:dia|Hora|Importe:euros|Cómo se sabe|Dónde|Caso|Estado|Código|¿Vale?', son('actuales').flatMap((l) => l.datos.filas.map((f) => [l.datos.actual, f.libro, f.clave, f.texto, f.dia, f.hora, f.importe, f.sabe, f.donde, f.caso, f.estado, f.codigo, vale(l)])));
   const veces = (n, a, b) => `${n} ${n === 1 ? a : b}`;
   pon('Otros archivos', 'Qué es|Desde:dia|Hasta:dia|Dato|Importe:euros|Leído el:momento|¿Vale?', [

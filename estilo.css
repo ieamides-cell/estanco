@@ -54,7 +54,7 @@ summary { cursor: pointer; }
 #lineas summary > div > div::after { content: ' ▸'; color: var(--gris); }
 #lineas details[open] > summary > div > div::after { content: ' ▾'; }
 #lineas details > div { margin-left: 16px; font-size: 15px; }
-#formApunte summary, #semana summary, #agenda summary, #donde > details > summary, #motor summary, #ultimo summary, #guia > details > summary, #piezasDonde > summary, #cicloDonde > summary, #pasadasDonde > summary, #tickets summary, #entrada summary, #detalleMano > summary, #aparatos summary, #respaldo summary, #conexion summary, #actuales summary, #camino > details > summary, #ensayo summary, #difs summary, .contador summary, #desde summary { padding: 12px 0 4px; min-height: 44px; font-weight: 600; color: var(--violeta); }
+#formApunte summary, #semana summary, #agenda summary, #donde > details > summary, #motor summary, #ultimo summary, #guia > details > summary, #piezasDonde > summary, #cicloDonde > summary, #pasadasDonde > summary, #tickets summary, #entrada summary, #detalleMano > summary, #aparatos summary, #respaldo summary, #conexion summary, #actuales summary, #camino > details > summary, #ensayo summary, #difs summary, .contador summary, #desde summary, #libro summary { padding: 12px 0 4px; min-height: 44px; font-weight: 600; color: var(--violeta); }
 @media (max-width: 360px) { .linea { font-size: 15px; } #cifra { font-size: 29px; } }
 .zona { margin: 8px 0; padding: 18px 12px; border: 2px dashed var(--borde); border-radius: 14px; text-align: center; color: var(--tinta); cursor: pointer; }
 .zona.encima { border-color: var(--violeta); background: var(--claro); }
@@ -68,7 +68,7 @@ summary { cursor: pointer; }
 #entrada li.error b { color: var(--rojo); }
 #entrada li.repetido, #entrada li.viejo, #entrada li.aparte, #entrada li.desconocido { color: var(--gris); }
 #entrada li small { display: block; color: var(--gris); font-size: 13px; }
-#resumenMano, #resumenTickets, #resumenAparatos, #resumenCopia, #resumenConexion, #resumenActuales, #resumenCamino, #resumenEnsayo, #resumenDifs, #resumenSemana, #resumenAgenda, #resumenDonde, #resumenMotor, #resumenDesde, #resumenGuia, #resumenDeja, #resumenUltimo { display: block; font-weight: 400; font-size: 14px; }
+#resumenMano, #resumenTickets, #resumenAparatos, #resumenCopia, #resumenConexion, #resumenActuales, #resumenCamino, #resumenEnsayo, #resumenDifs, #resumenSemana, #resumenAgenda, #resumenDonde, #resumenMotor, #resumenDesde, #resumenGuia, #resumenDeja, #resumenLibro, #resumenUltimo { display: block; font-weight: 400; font-size: 14px; }
 #filasMano { border-top: 1px solid var(--raya); margin-top: 8px; }
 .fila > summary { list-style: none; align-items: baseline; }
 .fila > summary::-webkit-details-marker { display: none; }
@@ -107,7 +107,7 @@ input:disabled { background: var(--fondo); color: var(--gris); }
 .cuerpo .linea { align-items: center; }
 .cual { margin-top: 12px; }
 .cual legend { font-weight: 600; }
-#resumenCamino, #resumenEnsayo, #resumenDifs, #resumenSemana, #resumenAgenda, #resumenDonde, #resumenMotor, #resumenDesde, #resumenGuia, #resumenDeja, #resumenUltimo { color: var(--gris); }
+#resumenCamino, #resumenEnsayo, #resumenDifs, #resumenSemana, #resumenAgenda, #resumenDonde, #resumenMotor, #resumenDesde, #resumenGuia, #resumenDeja, #resumenLibro, #resumenUltimo { color: var(--gris); }
 #resumenUltimo.nuevo, #filasUltimo .nuevo { color: var(--violeta); font-weight: 600; }
 #filasUltimo { list-style: none; margin: 0; padding: 0; }
 #filasUltimo .cuanto { white-space: nowrap; }
@@ -202,10 +202,13 @@ html.letra main { zoom: 1.18; }
 #margen.falta { border-left-color: var(--rojo); }
 #margen.falta h2 { color: var(--rojo); }
 #filasMargen p { margin: 8px 0; }
-html.tapado :is(#filasMargen p, #filasUltimo .cuanto, #filasGemelos .cuanto, #resumenDesde, #filasDesde .cuanto, #filasDesde .nota, #resumenDonde, #resumenMotor, #filasMotor small, #filasMotor .cuanto, #filasDonde .cuanto, #filasPiezas .cuanto, #filasPagar, #filasCiclo .cuanto, #filasCiclo small, #filasPasadas .cuanto, #filasPasadas small, .supone .cuanto, .cuadra, .montones li span, #cifra, #cifra2, #sin, #ritmo, #segun .linea > span:last-child, #avisos li, #textoParte p, #manana, .tarea small, #lineas strong, #lineas small, #lineas h2 > span:last-child, #filasCamino .cuanto, #filasCamino small, #resumenCamino, #resumenDifs, #filasDifs .linea, #resumenSemana, #filasSemana, #resumenDeja, #filasDeja, #dibujoCamino, #saleEnsayo, #camposEnsayo label, .fila > summary > span:last-child, .cuerpo .linea > :last-child, .cuerpo .puestos, #resumenActuales, #faltanCuenta) { filter: blur(9px); user-select: none; }
+html.tapado :is(#filasMargen p, #filasUltimo .cuanto, #filasGemelos .cuanto, #resumenDesde, #filasDesde .cuanto, #filasDesde .nota, #resumenDonde, #resumenMotor, #filasMotor small, #filasMotor .cuanto, #filasDonde .cuanto, #filasPiezas .cuanto, #filasPagar, #filasCiclo .cuanto, #filasCiclo small, #filasPasadas .cuanto, #filasPasadas small, .supone .cuanto, .cuadra, .montones li span, #cifra, #cifra2, #sin, #ritmo, #segun .linea > span:last-child, #avisos li, #textoParte p, #manana, .tarea small, #lineas strong, #lineas small, #lineas h2 > span:last-child, #filasCamino .cuanto, #filasCamino small, #resumenCamino, #resumenDifs, #filasDifs .linea, #resumenSemana, #filasSemana, #resumenDeja, #filasDeja, #filasLibro, #dibujoCamino, #saleEnsayo, #camposEnsayo label, .fila > summary > span:last-child, .cuerpo .linea > :last-child, .cuerpo .puestos, #resumenActuales, #faltanCuenta) { filter: blur(9px); user-select: none; }
 html.tapado #cifra { filter: blur(16px); }
 #agenda .linea small { display: block; }
-#filasDeja select { margin-top: 8px; }
+#filasDeja select, #filasLibro select { margin-top: 8px; }
+#filasLibro ul { margin: 8px 0; padding: 0; list-style: none; }
+#filasLibro li small { display: block; }
+#filasLibro .total { font-weight: 700; }
 #filasDeja ol { margin: 8px 0; padding: 0; list-style: none; }
 #filasDeja li { padding: 8px 0 10px; border-bottom: 1px solid var(--raya); }
 #filasDeja .linea { padding: 0 0 6px; border: 0; }
