@@ -76,7 +76,9 @@ function conFotos(d, c) {
       const y = { ...s, importe, cuando: c.cuando };
       if (junto) {
         // Todo junto es la suma de todas: o vale eso, o vale lo de cada una. Nunca las dos cosas.
-        if (importe == null || xs.some((x) => x.cuando >= c.cuando)) xs = xs.map(olvida); else xs = [{ ...y, junto }];
+        // Si lo que ya se sabía de cada una suma justo eso, es el mismo dinero: se conserva el reparto, contado ahora.
+        const cuadra = xs.length > 0 && xs.every((x) => !x.junto && x.importe != null) && xs.reduce((q, x) => q + x.importe, 0) === importe;
+        if (importe == null || xs.some((x) => x.cuando >= c.cuando)) xs = xs.map(olvida); else xs = cuadra ? xs.map((x) => ({ ...x, cuando: c.cuando })) : [{ ...y, junto }];
         continue;
       }
       const i = xs.findIndex((x) => igual(x, s));

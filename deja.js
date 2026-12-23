@@ -77,7 +77,7 @@ export function pintarDeja(x) {
   if (r.faltan.length) nota(`Falta meter ${lista(r.faltan)}.`, 'aviso');
   if (r.aMedias.length) nota(`El archivo del ${corta(r.aMedias.at(-1))} se sacó ese mismo día: puede no estar entero.`, 'aviso');
   const ol = el('ol'); ol.append(...r.filas.map(fila)); sitio.append(ol);
-  nota('Es el beneficio que calcula Strator, antes de pagar gastos. Lo de las máquinas cuenta el día que se cargan, no el día que se vende.');
+  nota('Es el beneficio que calcula Strator, antes de pagar gastos. Lo de las máquinas cuenta el día que se cargan, no el día que se vende. No está comprobado que salgan aquí todas las cargas.');
   if (r.sin[0]) nota(`Aquí falta lo que Strator vende sin decir cuánto deja, como algunas recargas: ${euros(r.sin[1])} de venta.`);
 }
 export function olvidarDeja() { modo = 'mes'; cual = null; pintarDeja(null); }

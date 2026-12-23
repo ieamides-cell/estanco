@@ -8,6 +8,7 @@ import { el, pintarMano, abrirLoQueFalta, abrirFila, olvidarMano, contador } fro
 import { pintarMirar, olvidarMirar, diceDiferencia, diceRacha } from './mirar.js';
 import { diferencias } from './camino.js';
 import { pintarHoy, irAlPedido, ir } from './portada.js';
+import { pintarMargen } from './margen.js';
 import { conFiestas } from './calendario.js';
 import { pintarDonde, olvidarDonde } from './donde.js';
 import { pintarMotor, olvidarMotor } from './motor.js';
@@ -201,7 +202,7 @@ async function pintar(estado) {
   pintarTickets({ vivas: () => (maestra ? [{ familia: llave.familia, maestra }, ...familia.antes] : []), recordar: async (q) => { if (mia && mia.quien !== q) { mia.quien = q; await guardarMia(); } } });
   pintarQuien({ persona: mia.persona, ultimo: mia.quien, nombres: personas(contenidos()), verdad: deVerdad(), guardar: async (n) => { mia.persona = n; await guardarMia(); await pintar(); ponerAlDia(); } });
   if (!d) { // Aparato recién conectado: sin datos no se enseña ninguna cifra
-    pintarMirar(null); pintarHoy(null); pintarDonde(null); pintarMotor(null); pintarUltimo(null); pintarDesde(null); pintarGemelos(null); pintarDeja(null);
+    pintarMirar(null); pintarMargen(null); pintarHoy(null); pintarDonde(null); pintarMotor(null); pintarUltimo(null); pintarDesde(null); pintarGemelos(null); pintarDeja(null);
     for (const i of ['titulo', 'sin', 'fecha']) $(i).textContent = ''; for (const i of ['lineas', 'segun', 'avisos']) $(i).replaceChildren(); $('avisos').hidden = true;
     $('cifra').textContent = 'Aún no han llegado los datos'; $('cifra2').textContent = puerta.hayAlmacen ? 'Saldrán cuando este aparato se ponga al día con los demás' : 'Este aparato no está conectado con los demás'; return;
   }
@@ -237,7 +238,9 @@ async function pintar(estado) {
     if (g !== 'aparte') h.append(el('span', '', ls.some((l) => l.normal == null) ? 'incompleto' : dos({ normal: r.total(g, 'normal'), poco: r.total(g, 'poco') })));
     caja.append(h, ...ls.map((l) => fila(l, abiertas.has(l.texto))));
   }
-  pintarMirar({ d, r, apuntes: apuntes(), preve: (m, f) => (deVerdad() ? previsto(sabido(), m, f) : null), lecturas: deVerdad() ? lecturas() : [], ajustes: d.ajustes, hoy: dia(d.ahora) });
+  const preve = (m, f) => (deVerdad() ? previsto(sabido(), m, f) : null);
+  pintarMargen({ d, r, apuntes: apuntes(), preve }, () => ir('ensayo'));
+  pintarMirar({ d, r, apuntes: apuntes(), preve, lecturas: deVerdad() ? lecturas() : [], ajustes: d.ajustes, hoy: dia(d.ahora) });
   $('ponerFalta').hidden = !(falta && deVerdad()) || deEsta?.length === 0;
   if (deVerdad()) pintarMano({ v: sabido(), d, r, lecturas: lecturas(), hoy: dia(d.ahora), ahora: d.ahora, guardar: guardarMano, nuevoId, apartar });
   ponerTurnos(d); ponerFaltan();
@@ -399,7 +402,7 @@ async function guardarFotos(f) {
 function bloquear() {
   apartar(); olvidarCompartido();
   soltar?.(); soltar = null; puerta.cerrar(); olvidarConexion(); $('conectarAbrir').hidden = true; olvidarAparatos(); olvidarRespaldo(); olvidarTickets(); olvidarCarpeta(); aviso('recuperado', '', true); $('formCambiada').hidden = true; $('formCambiada').reset(); aviso('avisoCambiada'); familia = null; cambios = []; viejas = [];
-  cierre = null; maestra = null; mia = null; otras = new Map(); olvidarMano(); olvidarMirar(); pintarHoy(null); olvidarAgenda(); olvidarDonde(); olvidarMotor(); olvidarUltimo(); olvidarDesde(); olvidarDeja(); pintarGemelos(null); pintarVersion(null); olvidarQuien(); contar.vaciar(); $('cajaMotivo').replaceChildren(); $('cajaMotivo').hidden = true;
+  cierre = null; maestra = null; mia = null; otras = new Map(); olvidarMano(); olvidarMirar(); pintarMargen(null); pintarHoy(null); olvidarAgenda(); olvidarDonde(); olvidarMotor(); olvidarUltimo(); olvidarDesde(); olvidarDeja(); pintarGemelos(null); pintarVersion(null); olvidarQuien(); contar.vaciar(); $('cajaMotivo').replaceChildren(); $('cajaMotivo').hidden = true;
   for (const i of ['lineas', 'segun', 'leidos', 'faltanCuenta', 'faltanResto', 'faltanTitulo']) $(i).replaceChildren();
   for (const d of document.querySelectorAll('#principal details')) d.open = false;
   $('vistos').hidden = true;

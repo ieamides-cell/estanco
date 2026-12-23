@@ -264,13 +264,15 @@ export function calcular(d, apuntes = []) {
   const sinExtra = (l) => !l.extra;
   // La falta según qué máquinas se lleguen a recoger: con todas, con cada una y con ninguna.
   const deMaquinas = [...huchas, ...maquinas], nombres = [...new Set(deMaquinas.map((x) => x.maquina))].sort();
-  const pares = nombres.length === 3 ? nombres.map((x) => nombres.filter((y) => y !== x)) : [], solas = nombres.length > 1 ? nombres.map((x) => [x]) : [];
+  // Una máquina vacía y sin ventas esperadas no cambia nada: no gasta una línea.
+  const pesan = nombres.filter((m) => deMaquinas.some((x) => x.maquina === m && (x.normal !== 0 || (x.poco ?? 0) !== 0)));
+  const pares = pesan.length === 3 ? pesan.map((x) => pesan.filter((y) => y !== x)) : [], solas = pesan.length > 1 ? pesan.map((x) => [x]) : [];
   const segun = !nombres.length ? [] : [nombres, ...pares, ...solas, []].map((con) => {
     const deja = (k) => deMaquinas.filter((x) => !con.includes(x.maquina)).reduce((s, x) => s + (x[k] ?? x.normal ?? 0), 0);
     return { con, texto: diceSegun(con, nombres, huchas.some((h) => h.junto)), normal: falta('normal') + deja('normal'), poco: falta('poco') + deja('poco') };
   });
   return {
-    lineas, avisos, incompleta: [...new Set(incompleta)], total, segun, pago, sinCaja,
+    lineas, avisos, incompleta: [...new Set(incompleta)], total, segun, pesan, pago, sinCaja,
     normal: falta('normal'), poco: falta('poco'), normalSin: falta('normal', sinExtra), pocoSin: falta('poco', sinExtra),
   };
 }

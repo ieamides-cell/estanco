@@ -198,7 +198,11 @@ button.tarea::after { content: '›'; margin-left: auto; color: var(--violeta); 
 #barra button:active { background: var(--claro); }
 #barra svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 html.letra main { zoom: 1.18; }
-html.tapado :is(#filasUltimo .cuanto, #filasGemelos .cuanto, #resumenDesde, #filasDesde .cuanto, #filasDesde .nota, #resumenDonde, #resumenMotor, #filasMotor small, #filasMotor .cuanto, #filasDonde .cuanto, #filasPiezas .cuanto, #filasPagar, #filasCiclo .cuanto, #filasCiclo small, #filasPasadas .cuanto, #filasPasadas small, .supone .cuanto, .cuadra, .montones li span, #cifra, #cifra2, #sin, #ritmo, #segun .linea > span:last-child, #avisos li, #textoParte p, #manana, .tarea small, #lineas strong, #lineas small, #lineas h2 > span:last-child, #filasCamino .cuanto, #filasCamino small, #resumenCamino, #resumenDifs, #filasDifs .linea, #resumenSemana, #filasSemana, #resumenDeja, #filasDeja, #dibujoCamino, #saleEnsayo, #camposEnsayo label, .fila > summary > span:last-child, .cuerpo .linea > :last-child, .cuerpo .puestos, #resumenActuales, #faltanCuenta) { filter: blur(9px); user-select: none; }
+#margen { border-left: 5px solid var(--violeta); }
+#margen.falta { border-left-color: var(--rojo); }
+#margen.falta h2 { color: var(--rojo); }
+#filasMargen p { margin: 8px 0; }
+html.tapado :is(#filasMargen p, #filasUltimo .cuanto, #filasGemelos .cuanto, #resumenDesde, #filasDesde .cuanto, #filasDesde .nota, #resumenDonde, #resumenMotor, #filasMotor small, #filasMotor .cuanto, #filasDonde .cuanto, #filasPiezas .cuanto, #filasPagar, #filasCiclo .cuanto, #filasCiclo small, #filasPasadas .cuanto, #filasPasadas small, .supone .cuanto, .cuadra, .montones li span, #cifra, #cifra2, #sin, #ritmo, #segun .linea > span:last-child, #avisos li, #textoParte p, #manana, .tarea small, #lineas strong, #lineas small, #lineas h2 > span:last-child, #filasCamino .cuanto, #filasCamino small, #resumenCamino, #resumenDifs, #filasDifs .linea, #resumenSemana, #filasSemana, #resumenDeja, #filasDeja, #dibujoCamino, #saleEnsayo, #camposEnsayo label, .fila > summary > span:last-child, .cuerpo .linea > :last-child, .cuerpo .puestos, #resumenActuales, #faltanCuenta) { filter: blur(9px); user-select: none; }
 html.tapado #cifra { filter: blur(16px); }
 #agenda .linea small { display: block; }
 #filasDeja select { margin-top: 8px; }
