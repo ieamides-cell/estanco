@@ -30,7 +30,7 @@ button:disabled { opacity: .5; }
 .grande { margin: 0 0 14px; padding: 16px 18px; border-radius: 20px; background: var(--petalos); box-shadow: 0 6px 20px rgb(60 30 150 / .28); color: #fff; }
 .grande button { background: #fff; border-color: #fff; color: #5a2bbd; }
 .grande p { margin: 0; }
-.grande #titulo, .grande #sin, .grande .nota, .grande .estado, #segun small, .grande .duda, .grande .aviso.bien { color: #fff; }
+.grande #titulo, .grande #sin, .grande .nota, .grande .estado, #segun small, .grande .duda, .grande .aviso, .grande .aviso.bien { color: #fff; }
 #segun small { font-size: 13px; }
 #cifra { font-size: 34px; font-weight: 700; line-height: 1.2; }
 #segun { margin: 8px 0 4px; padding: 0; list-style: none; font-size: 15px; }

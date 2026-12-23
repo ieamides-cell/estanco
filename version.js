@@ -1,7 +1,7 @@
 // Qué versión del programa lleva cada aparato. Uno con la vieja no entiende lo apuntado con la nueva y puede enseñar otra cifra.
 import { el, boton } from './apuntar.js';
 
-export const PROGRAMA = 51; // el mismo número que en sw.js: publicar.py y las pruebas lo comprueban
+export const PROGRAMA = 52; // el mismo número que en sw.js: publicar.py y las pruebas lo comprueban
 const DIAS = 14; // de un aparato que lleva más sin usarse no se avisa en el inicio: solo sale en la lista de aparatos
 const CON_BOTON = 49; // desde esta, un aparato atrasado se pone al día con el botón «Actualizar»
 const $ = (id) => document.getElementById(id), espera = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -56,6 +56,11 @@ async function actualizar() {
   let r = 'sin'; try { [r] = await Promise.all([traer(await navigator.serviceWorker.getRegistration(), () => hayNueva), espera(1200)]); } catch { /* se dice abajo */ }
   if (r === 'lista') { tapar('Ya está. Ahora se abre sola.'); await espera(900); return volver(); }
   poniendo = false; tapar(null); fallo = r === 'no' ? 'Todavía no ha llegado aquí. Prueba dentro de unos minutos.' : 'No se ha podido descargar. Mira si hay internet y prueba otra vez. No se ha perdido nada.'; if (ultima) pintarVersion(ultima);
+}
+// Para el botón de arriba: mira si hay otra versión y la pone. Devuelve si la aplicación se está cerrando.
+export async function ponerNueva() {
+  try { const reg = await navigator.serviceWorker?.getRegistration(); if (!reg || await traer(reg, () => hayNueva) !== 'lista') return false; } catch { return false; }
+  await actualizar(); return poniendo;
 }
 const volver = () => { try { sessionStorage.setItem('actualizada', PROGRAMA); } catch { /* solo sirve para decirlo al volver */ } location.reload(); };
 

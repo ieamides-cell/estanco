@@ -25,7 +25,7 @@ function abre(perdido) {
     if (fallo) return fallo;
     cierra(); sinSubir = !subida;
     if (subida) di(`Hecho. La contraseña ya es la nueva${perdido ? ` y «${nombreDe(perdido[1])}» se queda fuera` : ''}`, true);
-    else di('Aquí ya vale la contraseña nueva, pero se ha cortado la conexión y los demás aparatos aún no lo saben. Pulsa «Poner al día» cuando vuelva');
+    else di('Aquí ya vale la contraseña nueva, pero se ha cortado la conexión y los demás aparatos aún no lo saben. Toca «Actualizar» cuando vuelva');
     return null;
   }, { boton: perdido ? 'Dejarlo fuera y cambiar la contraseña' : 'Cambiar la contraseña', dejar: cierra });
   const que = perdido ? [`Se queda fuera: ${nombreDe(perdido[1])}.`, 'No recibirá nada nuevo. Si alguien lo abre con conexión, se borrarán los datos de ese aparato. Lo que mandó hasta ahora se conserva aquí.',

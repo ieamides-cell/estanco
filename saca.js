@@ -219,7 +219,10 @@ export function calcular(d, apuntes = []) {
   const huchas = [], maquinas = [], medias = new Set();
   // Lo recogido antes de contar está en el recuento, salvo que se dijera que la última recogida se dejó aparte.
   const ultimaDe = (m) => (d.recogidas || []).filter((r) => r.maquina === m && r.importe != null && r.cuando <= hasta).map((r) => r.cuando).sort().at(-1);
-  for (const [m, x] of Object.entries(recuento.maquinas ?? {})) if (x === 'no' && !ultimaDe(m)) avisos.push(`Lo recogido de ${m} está aparte del recuento y no sé cuánto es. Mete el archivo de recaudaciones`);
+  for (const [m, x] of Object.entries(recuento.maquinas ?? {})) if (x === 'no' && !ultimaDe(m)) {
+    if (!recuento.excel) avisos.push(`Lo recogido de ${m} está aparte del recuento y no sé cuánto es. Apúntalo en «Dinero que entra o cambia de sitio»`);
+    else if (!recuento.siguen?.includes(m)) avisos.push(`El Excel dice que lo recogido de ${m} no va en el dinero contado, y no trae cuánto es`);
+  }
   for (const r of d.recogidas || []) {
     const aparte = recuento.maquinas?.[r.maquina] === 'no' && r.importe != null && r.cuando === ultimaDe(r.maquina);
     if (r.importe != null && (r.cuando > hasta || aparte)) pon('hay', r.junta ? 'Recogido de las máquinas' : `Recogida de ${r.maquina}`, r.importe, `recogida el ${corta(r.cuando)}${r.aMano ? ', apuntada a mano' : ''}${aparte ? ', aparte del recuento' : ''}`, { sitio: r.aMano ? r.sitio : 'casa' });
@@ -229,10 +232,10 @@ export function calcular(d, apuntes = []) {
     const h = h0.junto && (d.recogidas || []).some((r) => r.maquina !== h0.maquina && r.importe != null && r.cuando > h0.cuando && r.cuando < ahora) ? { ...h0, importe: null } : h0, suyas = (d.recogidas || []).filter((r) => r.maquina === h.maquina);
     // Si solo se cogió una parte, la hucha sigue ahí con lo que quede.
     const q = quedaDentro(h, suyas), hechas = q.parte ? [] : q.hechas;
-    if (q.mas) avisos.push(`De ${h.maquina} se ha recogido más de lo que decía su último informe. Lo que quede dentro no se cuenta hasta que metas uno nuevo`);
+    if (q.mas) avisos.push(`De ${h.maquina} se ha recogido más de lo que decía su último informe. Lo que quede dentro no se cuenta hasta que haya uno nuevo`);
     // Se contó lo de esa máquina, pero la medida es de antes y todavía no ha llegado su recogida: estaría dos veces.
     const contada = !hechas.length && !q.parte && h.cuando <= hasta && recuento.maquinas?.[h.maquina] === 'si';
-    if (contada) avisos.push(`Lo recogido de ${h.maquina} ya está en el recuento. Su hucha no se cuenta hasta que metas un informe más nuevo`);
+    if (contada) avisos.push(`${recuento.excel ? 'En el Excel, lo' : 'Lo'} recogido de ${h.maquina} ya está en el recuento. Su hucha no se cuenta hasta que haya un informe más nuevo`);
     if (!hechas.length && !contada) huchas.push({ maquina: h.maquina, ...(h.junto ? { junto: true } : {}), texto: h.maquina, normal: q.importe, estado: q.importe == null ? FALTA_DECIR : `medida el ${corta(h.cuando)}, ${q.parte ? `menos lo recogido el ${corta(q.hechas.at(-1).cuando)}` : 'sin recoger'}` });
     for (const r of suyas.filter((x) => x.importe == null && x.cuando < ahora && x.cuando > h.cuando)) avisos.push(`${r.maquina}: había recogida el ${corta(r.cuando)} y falta el importe`);
     const desde = dia([h.cuando, ...hechas.map((r) => r.cuando), ...(contada ? [hasta] : [])].sort().at(-1));

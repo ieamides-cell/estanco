@@ -72,8 +72,9 @@
     <p id="sin"></p>
     <p id="ritmo"></p>
     <ul id="segun"></ul>
+    <button id="actualizar" type="button" hidden>Actualizar</button>
+    <p id="avisoActualizar" class="aviso bien" role="status"></p>
     <button id="ponerFalta" type="button" hidden>Poner lo que falta</button>
-    <button id="leerExcel" type="button" hidden>Leer los Excel nuevos</button>
     <p id="recuperado" class="aviso bien" role="status"></p>
     <p class="nota"><span id="fecha"></span> · <span id="estado" role="status"></span></p>
   </section>
@@ -258,11 +259,17 @@
       <button id="elegirCarpeta" type="button" class="suave" hidden>Elegir la carpeta de los Excel</button>
       <p id="notaActuales" class="nota"></p>
       <p id="avisoActuales" class="aviso" role="status"></p>
+      <div id="paraExcel" hidden>
+        <h3>Para los chats de los Excel</h3>
+        <p class="nota">Tú no tienes que hacer nada. Lo arreglan ellos en los libros.</p>
+        <ul id="avisosExcel" class="nota"></ul>
+      </div>
     </details>
   </section>
   <section class="hoja" id="entrada" hidden>
     <details>
-      <summary>Meter los archivos de la mañana</summary>
+      <summary id="entradaTitulo">Meter los archivos de la mañana</summary>
+      <p id="entradaNota" class="nota" hidden>No hace falta: los números vienen de los Excel. Esto es solo por si alguna vez hay que meter un archivo aparte.</p>
       <label class="zona" for="archivos">Toca para elegirlos, todos juntos.<br>En el ordenador también puedes soltarlos aquí.</label>
       <input id="archivos" type="file" multiple>
       <p id="avisoEntrada" class="aviso" role="status"></p>
@@ -341,10 +348,7 @@
     </details>
   </section>
   <p id="cuantos" class="nota"></p>
-  <div class="dos">
-    <button id="actualizar" type="button" class="suave">Poner al día</button>
-    <button id="cerrar" type="button" class="suave">Cerrar con llave</button>
-  </div>
+  <button id="cerrar" type="button" class="suave">Cerrar con llave</button>
   <nav id="barra" aria-label="Lo que más se usa">
     <button type="button" data-ir="inicio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg>Inicio</button>
     <button type="button" data-ir="caja"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v11H3z"/><circle cx="12" cy="12.500" r="2.600"/></svg>Caja</button>

@@ -53,7 +53,7 @@ export function pintarEntrada() {
 export function pintarConexion(verdad, alCambiar, alPonerAlDia) {
   cambia = alCambiar; ponerAlDia = alPonerAlDia;
   const { conGoogle, puesto, dentro, caido, malo, conSecreto, cuenta, antes, familia } = puerta.estado(), otra = !caido && !!antes, pide = !conSecreto || malo, sana = puesto && dentro && !caido && !malo && !otra;
-  $('conexion').hidden = !conGoogle; $('actualizar').hidden = !puesto;
+  $('conexion').hidden = !conGoogle;
   $('resumenConexion').textContent = caido ? 'Google ya no deja entrar a este aparato' : malo ? 'El secreto de Google no vale' : otra ? 'Este aparato está en otra cuenta de Google que antes' : !puesto && verdad ? 'Sin conectar. Lo que apuntas se queda en este aparato' : '';
   $('diceConexion').textContent = caido ? 'Pasa si se quita el permiso en la cuenta de Google o si el aparato no se usa en seis meses. No se ha perdido nada: conéctalo otra vez.'
     : malo ? 'Pasa si se copia mal o si se cambia en Google. No se ha perdido nada: pon el bueno.'

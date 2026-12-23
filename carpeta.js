@@ -26,19 +26,32 @@ async function mirar(ultimo, pidiendo, lecturas) {
 // Lo nuevo que haya, o nada. De una en una: abrir y poner al día pueden coincidir.
 export const mirarCarpeta = (ultimo, pidiendo, lecturas = []) => (ahora = ahora.then(() => mirar(ultimo, pidiendo, lecturas)).catch((e) => { console.error(e); sabe.fallo = 'No se ha podido leer la carpeta de los Excel. ¿Sigue conectado el disco?'; return null; }));
 
+export const hayCarpeta = () => Boolean(sabe.hay), faltaPermiso = () => Boolean(sabe.hay && sabe.permiso && sabe.permiso !== 'granted');
+// Cuando ya no se está mirando.
+export const estadoCarpeta = async () => { await ahora; return { ...sabe }; };
+// Lo que se dice al acabar de actualizar. `nuevo`: han entrado otros Excel. `de`: de qué día son los que hay.
+export function diceActualizar({ hay, permiso, fallo, sinHoja, nuevo, de, conectado, alDia }) {
+  const xs = [], punto = (t) => (/[.?]$/.test(t) ? t : `${t}.`); let bien = true; const mal = (t) => { xs.push(t); bien = false; };
+  if (hay && permiso !== 'granted') mal('No he podido abrir la carpeta de los Excel. Toca otra vez y, cuando pregunte, di que sí.');
+  else if (hay && fallo) mal(`${punto(fallo)}${de ? ` Sigo con los del ${corta(de)}.` : ''}`);
+  else if (hay && sinHoja) mal(`Los Excel nuevos, del ${corta(sinHoja)}, no traen la hoja para la aplicación. Díselo a los chats de los Excel.${de ? ` Sigo con los del ${corta(de)}.` : ''}`);
+  else if (nuevo) xs.push(`Hay Excel nuevos, del ${corta(de)}.`);
+  else if (de) xs.push(hay ? `Los Excel no han cambiado: son los del ${corta(de)}.` : `Los Excel se leen en el ordenador. Aquí están los del ${corta(de)}.`);
+  if (conectado && !alDia) mal('Sin conexión con los demás aparatos.');
+  return { texto: `${bien ? 'Actualizado. ' : ''}${xs.join(' ')}`.trim(), bien };
+}
+
 export function pintarCarpeta(l, d) {
-  const pide = sabe.hay && sabe.permiso && sabe.permiso !== 'granted';
-  $('leerExcel').hidden = !pide;
-  $('resumenActuales').textContent = sabe.fallo ? 'mira esto' : pide ? 'falta tu permiso' : l ? `del ${corta(d?.desde ?? l.datos.actual)}` : 'sin leer';
+  const pide = faltaPermiso();
+  $('resumenActuales').textContent = sabe.fallo ? 'mira esto' : pide ? 'toca «Actualizar»' : l ? `del ${corta(d?.desde ?? l.datos.actual)}` : 'sin leer';
   $('resumenActuales').className = sabe.fallo || pide ? 'duda' : 'nota';
-  $('diceActuales').textContent = [l ? `Los que usa la aplicación se dieron por buenos el ${corta(l.datos.actual)}.` : 'Todavía no hay números de los Excel.', sabe.sinHoja ? `Los de la carpeta, del ${corta(sabe.sinHoja)}, no traen la hoja para la aplicación. No he usado nada de ellos.` : '', sabe.fallo ? `${sabe.fallo.replace(/\.$/, '')}. Sigo con los de antes.` : ''].filter(Boolean).join(' ');
+  $('diceActuales').textContent = [l ? `Los que usa la aplicación se dieron por buenos el ${corta(l.datos.actual)}.` : 'Todavía no hay números de los Excel.', sabe.sinHoja ? `Los de la carpeta, del ${corta(sabe.sinHoja)}, no traen la hoja para la aplicación. No he usado nada de ellos.` : '', sabe.fallo ? `${/[.?]$/.test(sabe.fallo) ? sabe.fallo : `${sabe.fallo}.`} Sigo con los de antes.` : ''].filter(Boolean).join(' ');
   $('elegirCarpeta').hidden = !puede; $('elegirCarpeta').textContent = sabe.hay ? 'Elegir otra carpeta' : 'Elegir la carpeta de los Excel';
-  $('notaActuales').textContent = puede ? 'Se elige una vez: ESTANCO_ACTUALES, en el disco E. Después se miran solos cada vez que abras la aplicación en este ordenador.' : 'Se leen en el ordenador donde están y llegan aquí al poner al día.';
+  $('notaActuales').textContent = puede ? 'Se elige una vez: ESTANCO_ACTUALES, en el disco E. Después se miran solos cada vez que abras la aplicación en este ordenador.' : 'Se leen en el ordenador donde están y llegan aquí al tocar «Actualizar».';
 }
 
 export function prepararCarpeta(leer) {
   const con = (hacer) => async () => { aviso(); try { await hacer(); } catch (e) { if (e.name === 'AbortError') return; console.error(e); aviso('No ha podido ser. Prueba otra vez'); } };
   $('elegirCarpeta').addEventListener('click', con(async () => { const c = await window.showDirectoryPicker({ id: 'actuales', mode: 'read' }); await almacen.guardarAjuste(CLAVE, c); await leer(true); if (!sabe.fallo && !sabe.sinHoja) aviso('Carpeta elegida', true); }));
-  $('leerExcel').addEventListener('click', con(() => leer(true)));
 }
-export function olvidarCarpeta() { sabe = {}; aviso(); for (const i of ['resumenActuales', 'diceActuales']) $(i).textContent = ''; $('leerExcel').hidden = true; }
+export function olvidarCarpeta() { sabe = {}; aviso(); for (const i of ['resumenActuales', 'diceActuales']) $(i).textContent = ''; }
