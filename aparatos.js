@@ -1,5 +1,6 @@
 // Qué aparatos comparten los datos, cambiar la contraseña y dejar fuera uno perdido. Solo pantalla.
 import { el, formulario, boton } from './apuntar.js';
+import { esVieja } from './version.js';
 
 let ctx = null, sinSubir = false; // sinSubir: la contraseña cambió aquí y los demás aún no lo saben
 const $ = (id) => document.getElementById(id);
@@ -41,8 +42,10 @@ export function pintarAparatos(nuevo) {
   $('listaAparatos').replaceChildren(...cajas.map(([id, c]) => {
     const li = el('li'), mio = id === yo, falta = faltan.some(([x]) => x === id);
     li.append(el('b', '', `${nombreDe(c)}${mio ? ' (este)' : ''}`), el('small', '', c.guardado ? `Último cambio: ${momento(c.guardado)}${c.quien ? `, ${c.quien}` : ''}` : 'Sin fecha del último cambio'));
+    if (c.persona != null) li.append(el('small', '', c.persona ? `Es de ${c.persona}` : 'Lo usan varios'));
     if (fuera.has(id)) li.append(el('small', 'duda', 'Fuera. Ya no recibe nada'));
     else if (falta) li.append(el('small', 'duda', 'Falta poner en él la contraseña nueva'));
+    if (!mio && !fuera.has(id) && esVieja(c)) li.append(el('small', 'duda', 'Lleva una versión vieja de la aplicación'));
     if (!mio && !fuera.has(id)) { const bs = el('div', 'botones'); bs.append(boton('Se ha perdido', () => abre([id, c]))); li.append(bs); }
     return li;
   }));

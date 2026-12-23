@@ -2,6 +2,7 @@
 // El nombre del archivo no decide nada. De cada uno se guardan solo las cifras que hacen falta.
 import { euros, dia, sumarDias, diasEntre, corta } from './dinero.js';
 import { claveRecibo, claveConcepto, festivo } from './mano.js';
+import { calendarioDe } from './calendario.js';
 import { empieza, excel, paginasPdf, enColumnas, csv } from './leer.js';
 
 const MAXIMO = 10_000_000;
@@ -100,9 +101,11 @@ const maquinas = (filas) => filas.flatMap((cab, i) => {
 });
 
 function valor(filas, hecho) {
-  const de = (t) => filas[1]?.[filas[0].indexOf(t)], cuando = barras(de('Fecha')) ?? hecho, hay = maquinas(filas).map(({ cab, d }) => ({ maquina: bar(d[0]), importe: centimos(d[cab.indexOf('Hucha')]) }));
+  const de = (t) => filas[1]?.[filas[0].indexOf(t)], cuando = barras(de('Fecha')) ?? hecho, todas = maquinas(filas), hay = todas.map(({ cab, d }) => ({ maquina: bar(d[0]), importe: centimos(d[cab.indexOf('Hucha')]) }));
+  // Para el corte cero: el tabaco que queda en cada una, a precio de venta, y el cambio de los tubos.
+  const dentro = todas.map(({ cab, d }) => { const c = (t) => centimos(d[cab.indexOf(t)]); return { maquina: bar(d[0]), stock: c('Valor stock') ?? null, tubos: c('Tubos') == null ? null : c('Tubos') + (c('Reciclador') ?? 0) }; });
   exige(hay.length && hay.every((h) => h.importe != null) && suma(hay.map((h) => h.importe)) === centimos(de('Huchas €')), 'Las huchas no suman el total');
-  return { tipo: 'valor', foto: true, clave: 'valor', cuando, datos: { huchas: hay }, texto: `Huchas de las máquinas el ${corta(cuando)} a las ${cuando.slice(11)}: ${euros(suma(hay.map((h) => h.importe)))}` };
+  return { tipo: 'valor', foto: true, clave: 'valor', cuando, datos: { huchas: hay, dentro }, texto: `Huchas de las máquinas el ${corta(cuando)} a las ${cuando.slice(11)}: ${euros(suma(hay.map((h) => h.importe)))}` };
 }
 
 function recogidas(filas) {
@@ -136,7 +139,9 @@ function banco(filas, creado) {
   // De los Bizum recibidos y del efectivo ingresado se guarda cuánto entró cada día. Ni quién ni para qué.
   const bizum = {}, ingresos = {}, cajero = {};
   for (const m of movs) for (const [k, o] of [['bizum', bizum], ['efectivo', ingresos], ['cajero', cajero]]) if (m[k] && m.importe > 0) o[m.dia] = (o[m.dia] ?? 0) + m.importe;
-  return { tipo: 'banco', foto: true, clave: `banco|${cuenta}`, cuando: creado, datos: { cuenta, importe: movs[0].saldo, ultimo: movs[0].dia, bizum, ingresos, cajero }, texto: `Banco, cuenta ···${cuenta}: ${euros(movs[0].saldo)}. Último movimiento, el ${corta(movs[0].dia)}` };
+  // Si un día entraron varios Bizum, también cada importe suelto, para poder decir que uno no es una venta (S24).
+  const bizums = {}; for (const f of Object.keys(bizum)) { const xs = movs.filter((m) => m.bizum && m.importe > 0 && m.dia === f); if (xs.length > 1) bizums[f] = xs.map((m) => m.importe); }
+  return { tipo: 'banco', foto: true, clave: `banco|${cuenta}`, cuando: creado, datos: { cuenta, importe: movs[0].saldo, ultimo: movs[0].dia, bizum, bizums, ingresos, cajero }, texto: `Banco, cuenta ···${cuenta}: ${euros(movs[0].saldo)}. Último movimiento, el ${corta(movs[0].dia)}` };
 }
 
 function pendientes(filas, creado) {
@@ -150,6 +155,17 @@ function productos(filas, nombre) {
   exige(lista.length && ultima, 'Está vacío');
   const [desde, hasta] = m ? [f8(m[1]), f8(m[2])] : [dia(ultima), dia(ultima)], total = suma(lista.map((f) => centimos(f[v]) ?? 0));
   return { tipo: 'productos', clave: `productos|${desde}|${hasta}`, datos: { desde, hasta, total }, texto: `Ventas por producto ${tramo(desde, hasta)}: ${euros(total)}` };
+}
+
+// Lo que hay en la tienda, a precio de venta. Solo el tabaco si el listado permite separarlo; si no, lo que sirve Logista; si no, todo.
+const TABACO = ['Rubios', 'Negros', 'Liar', 'Pipa', 'Mascar', 'Puritos', 'Cigarritos-cigarros Nacional', 'Otras Labores De Tabaco'];
+function existencias(filas) {
+  const [cab, ...ps] = filas, c = (t) => cab.indexOf(t), negocio = c('Negocio'), familia = c('Familia'), prov = c('Proveedor'), precio = c('Precio de venta'), stock = c('Stock');
+  const de = negocio >= 0 && ps.some((p) => p[negocio] === 'Tabaco') ? 'tabaco' : familia >= 0 && ps.some((p) => TABACO.includes(p[familia])) ? 'tabaco' : prov >= 0 && ps.some((p) => p[prov] === 'Logista') ? 'logista' : 'todo';
+  const es = (p) => (de === 'todo' ? true : de === 'logista' ? p[prov] === 'Logista' : negocio >= 0 && ps.some((x) => x[negocio] === 'Tabaco') ? p[negocio] === 'Tabaco' : TABACO.includes(p[familia]));
+  // Unas existencias negativas son un fallo de Strator: no se restan.
+  const hay = ps.filter(es).map((p) => [centimos(p[precio]), Number((p[stock] ?? '').replace(/[\s.]/g, '').replace(',', '.'))]).filter(([, n]) => !(n <= 0)), valor = precio < 0 || hay.some(([p, n]) => p == null || Number.isNaN(n)) ? null : suma(hay.map(([p, n]) => Math.round(p * n)));
+  return { tipo: 'listado', foto: true, clave: 'listado', datos: { productos: ps.length, valor, de }, texto: `Existencias de la tienda: ${ps.length} productos` };
 }
 
 async function identificar(bytes, nombre, modificado, turnos) {
@@ -176,8 +192,9 @@ async function identificar(bytes, nombre, modificado, turnos) {
   // Las columnas de los listados se eligen en Strator: se miran las que importan, no el orden.
   const filas = csv(bytes), cab = filas[0] ?? [], trae = (...ts) => ts.every((t) => cab.includes(t));
   if (trae('Ref.', 'Descripción', 'Cantidad UV')) return { tipo: 'pedido', datos: { productos: filas.length - 1 }, texto: `Pedido a Logista: ${filas.length - 1} productos. No dice cuánto cuesta` };
-  if (trae('Ref.', 'Descripción', 'Stock')) return { tipo: 'listado', foto: true, clave: 'listado', datos: { productos: filas.length - 1 }, texto: `Existencias de la tienda: ${filas.length - 1} productos` };
+  if (trae('Ref.', 'Descripción', 'Stock')) return existencias(filas);
   if (trae('Producto', 'Ventas producto', 'Última venta')) return productos(filas, nombre);
+  if (trae('Clase', 'Día', 'Qué es')) return calendarioDe(bytes);
   return null;
 }
 
@@ -188,6 +205,7 @@ const masNueva = (a, b) => (`${a.cuando}|${a.leido}` >= `${b.cuando}|${b.leido}`
 export const vigentes = (lecturas) => { const m = new Map(); for (const l of lecturas) m.set(l.clave, m.has(l.clave) ? masNueva(m.get(l.clave), l) : l); return m; };
 
 // Lee un montón de archivos juntos. No guarda nada: devuelve qué ha pasado con cada uno y las lecturas nuevas.
+export const huellaDe = huella;
 export async function leerArchivos(archivos, lecturas, turnos) {
   const nuevas = [], res = [];
   for (const f of archivos) {
@@ -241,7 +259,12 @@ export function componer(base, lecturas, ahora) {
   for (const m of movs) if (m.importe > 0 && m.clase === 'prestamo') { const i = aMano.findIndex((e) => e.importe === m.importe && dia(e.cuando) === dia(m.cuando)); if (i >= 0) { aMano.splice(i, 1); m.repe = true; } }
   const val = de('valor')[0], hechas = new Map(de('recogidas').flatMap((l) => l.datos.hechas).map((r) => [`${r.maquina}|${r.cuando}`, r]));
   const bancos = de('banco').map((l) => ({ texto: `Banco, cuenta ···${l.datos.cuenta}`, importe: l.datos.importe, cuando: l.cuando }));
-  const porDias = (k) => { const o = {}; for (const l of de('banco')) for (const [f, i] of Object.entries(l.datos[k] ?? {})) o[f] = (o[f] ?? 0) + i; return o; }, bizum = porDias('bizum');
+  const porDias = (k) => { const o = {}; for (const l of de('banco')) for (const [f, i] of Object.entries(l.datos[k] ?? {})) o[f] = (o[f] ?? 0) + i; return o; }, bizum = porDias('bizum'), bizums = [];
+  // Un Bizum que no es de una venta no está en la caja de Strator: no se quita. Lo dice una persona, sin que se le pregunte (S24).
+  for (const l of de('banco')) for (const [f, total] of Object.entries(l.datos.bizum ?? {})) for (const i of l.datos.bizums?.[f] ?? [total]) {
+    const clave = `bizum|${f}|${i}|${bizums.filter((x) => x.dia === f && x.importe === i).length + 1}`, fuera = clases[clave] === 'fuera';
+    bizums.push({ dia: f, importe: i, clave, fuera }); if (fuera) bizum[f] -= i;
+  }
   // Si la venta por Bizum ya se sacó de la caja en Strator, no se quita otra vez.
   for (const m of movs) if (m.clase === 'bizum' && bizum[dia(m.cuando)]) bizum[dia(m.cuando)] = Math.max(0, bizum[dia(m.cuando)] + m.importe);
   // Efectivo ingresado en el banco (S12). Si salió del recuento o de la caja, está en los dos sitios: se quita del efectivo una vez.
@@ -254,7 +277,8 @@ export function componer(base, lecturas, ahora) {
     if (!base.recuento || !i || f < dia(desdeCuando)) continue;
     const clave = `ingreso|${f}|${tipo}|${i}`, dicho = clases[clave], de = dicho ?? (tipo === 'cajero' && f > dia(desdeCuando) ? 'dentro' : null);
     ingresados.push({ dia: f, importe: i, clave, de, aMano: Boolean(dicho) });
-    if (!de) avisos.push(`El ${corta(f)} se ingresaron ${euros(i)} en efectivo en el banco. Di en «Ingresos en el banco» si salieron de la caja o del recuento: ahora pueden estar dos veces`);
+    if (!de && base.recuento.pagada && f === dia(base.recuento.pagada)) avisos.push(`El ${corta(f)}, el día que se pagó la saca, se ingresaron ${euros(i)} en el banco. Si fue antes del corte cero, di en «Ingresos en el banco» que no salió de lo contado`);
+    else if (!de) avisos.push(`El ${corta(f)} se ingresaron ${euros(i)} en efectivo en el banco. Di en «Ingresos en el banco» si salieron de la caja o del recuento: ahora pueden estar dos veces`);
     else if (!dicho) avisos.push(`He quitado del efectivo ${euros(i)}, ingresados en el cajero el ${corta(f)}: ya están en el banco. Si no salieron de aquí, dilo en «Ingresos en el banco»`);
   }
   // Un recibo pendiente completado a mano (fecha y con qué se paga) deja de salir sin fecha.
@@ -263,8 +287,14 @@ export function componer(base, lecturas, ahora) {
   for (const r of recibos) enBanco.add(r.recibo);
   if (de('pendientes').length) for (const p of base.pagos ?? []) if (p.recibo && !p.pagado && !enBanco.has(p.recibo)) avisos.push(`${p.texto}: ya no sale entre los recibos pendientes del banco. Mira si está pagado`);
   // Una recogida prevista a mano deja de estarlo cuando llega la de verdad de ese día.
-  const previstas = (base.recogidas ?? []).filter((p) => ![...hechas.values()].some((r) => r.maquina === p.maquina && dia(r.cuando) === dia(p.cuando)));
-  return { ...base, ahora, desde: desdeCuando, turnos, avisos, movs, ingresados, huchas: val?.datos.huchas.map((h) => ({ ...h, cuando: val.cuando })), bancos: bancos.length ? bancos : undefined, bizum,
+  // Y una apuntada a mano: manda el archivo, y si no dicen lo mismo se avisa.
+  const deEseDia = (p) => [...hechas.values()].filter((r) => (p.junta || r.maquina === p.maquina) && dia(r.cuando) === dia(p.cuando)), previstas = (base.recogidas ?? []).filter((p) => !deEseDia(p).length);
+  for (const p of (base.recogidas ?? []).filter((x) => x.aMano)) {
+    const son = deEseDia(p), t = suma(son.map((r) => r.importe)), nota = `${p.maquina}: a mano pone ${euros(p.importe)} recogidos el ${corta(p.cuando)}`;
+    if (son.length && t !== p.importe) avisos.push(`${nota} y el archivo dice ${euros(t)}. Cuento lo del archivo`);
+    if (!son.length && de('recogidas').some((l) => l.cuando > p.cuando && l.clave.split('|')[2] >= dia(p.cuando))) avisos.push(`${nota} y el archivo de recaudaciones de después no lo trae. Mira si está bien`);
+  }
+  return { ...base, ahora, desde: desdeCuando, turnos, avisos, movs, ingresados, huchas: val?.datos.huchas.map((h) => ({ ...h, cuando: val.cuando })), bancos: bancos.length ? bancos : undefined, bizum, bizums: bizums.filter((x) => x.dia >= dia(desdeCuando)),
     recogidas: [...previstas, ...hechas.values()], pagos: [...(base.pagos ?? []), ...recibos.filter((r) => !puestos.has(r.recibo))] };
 }
 

@@ -16,13 +16,13 @@ export function camino(d, r) {
   // Lo de una máquina no está en la mano hasta que se recoge. Lo vendido el mismo día de la recogida no se cuenta (S3).
   const recogida = (m, desde) => van.filter((x) => x.maquina === m && dia(x.cuando) > desde).map((x) => dia(x.cuando)).sort()[0];
   const huchas = partes('hay').flatMap((l) => (l.partes ?? []).filter((p) => p.maquina)), deMaquina = new Map();
-  const suma = (m, f, x) => { const k = `${m}|${f ?? ''}`, y = deMaquina.get(k) ?? { m, f, normal: 0, poco: 0 }; y.normal += x.normal ?? 0; y.poco += x.poco ?? x.normal ?? 0; deMaquina.set(k, y); };
+  const suma = (m, f, x) => { const k = `${m}|${f ?? ''}`, y = deMaquina.get(k) ?? { m, f, junto: x.junto, normal: 0, poco: 0 }; y.normal += x.normal ?? 0; y.poco += x.poco ?? x.normal ?? 0; deMaquina.set(k, y); };
   for (const h of huchas) suma(h.maquina, recogida(h.maquina, ''), h);
   for (const p of partes('espera').flatMap((l) => l.partes)) {
     if (p.maquina) suma(p.maquina, recogida(p.maquina, p.dia), p);
     else en(p.dia).entra.push(uno(`Ventas previstas, ${p.texto}`, p));
   }
-  for (const x of deMaquina.values()) en(x.f ?? pago).entra.push(uno(x.f ? `Recogida de ${x.m}` : `Hucha de ${x.m}, sin día de recogida`, x));
+  for (const x of deMaquina.values()) en(x.f ?? pago).entra.push(uno(x.f ? `Recogida de ${x.m}` : x.junto ? `${x.m}, sin día de recogida` : `Hucha de ${x.m}, sin día de recogida`, x));
   for (const l of partes('antes')) en(l.dia).sale.push(uno(l.dia < hoy ? `${l.texto}, venció el ${corta(l.dia)}` : l.texto, l));
   for (const l of partes('pagar')) en(pago).sale.push(uno(l.texto, l));
 
@@ -76,6 +76,8 @@ export function probar(d, { menos = 0, entra = 0, sale = 0, recoge = {}, aplaza 
   return { d: x, faltan: [...faltan] };
 }
 
+// Cuántas de las últimas cajas seguidas cuadran al euro.
+export const racha = (difs) => { const i = difs.findIndex((x) => Math.abs(x.dif) > 100); return i < 0 ? difs.length : i; };
 // ---- Diferencias de caja: lo contado contra lo que dice el cierre de Strator, turno a turno. Lo más reciente, primero.
 export function diferencias(d, apuntes) {
   const T = d.ajustes.turnos.map((t) => t.nombre), filas = [], quienes = (cs) => [...new Set(cs.flatMap((c) => c.apuntes.map((a) => a.quien)))].join(' y ');

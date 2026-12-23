@@ -2,6 +2,7 @@
 import * as puerta from './puerta.js';
 import { aCentimos } from './dinero.js';
 import { preparar, dejar, subir, cuantos } from './tickets.js';
+import { pedirQuien, quienHecho } from './quien.js';
 
 const $ = (id) => document.getElementById(id);
 // `malas`: las fotos de esta tanda que no han valido. Se siguen viendo aunque las demás suban bien.
@@ -14,8 +15,8 @@ async function pintarCuantos() {
   const n = yo ? await cuantos() : 0; if (!yo) return;
   $('resumenTickets').textContent = n ? `${n === 1 ? '1 ticket' : `${n} tickets`} sin subir` : '';
 }
-export function pintarTickets({ quien, ...o }) {
-  yo = o; $('quienTicket').value ||= quien;
+export function pintarTickets(o) {
+  yo = o;
   const { puesto, cuenta } = puerta.estado();
   $('diceTickets').textContent = `${puerta.conGoogle && puesto ? `Van a la carpeta «TICKETS DEL ESTANCO»${cuenta ? ` de ${cuenta}` : ''}. Allí los ve quien entre en esa cuenta.` : 'Subirán a Drive cuando conectes este aparato. Mientras, se guardan aquí, cerrados.'} El ticket es solo el justificante: el pago se apunta aparte.`;
   pintarCuantos();
@@ -35,7 +36,7 @@ async function ensenar() {
   }
   $('cogerTicket').hidden = false;
 }
-function coger(fs) { if (!yo || !fs.length) return; cola = fs; total = fs.length; malas = []; di(''); ensenar(); }
+export function coger(fs) { if (!yo || !fs.length) return; cola = fs; total = fs.length; malas = []; di(''); ensenar(); }
 
 for (const [b, i] of [['hacerFoto', 'camara'], ['elegirFoto', 'galeria']]) {
   $(b).addEventListener('click', () => $(i).click());
@@ -44,14 +45,14 @@ for (const [b, i] of [['hacerFoto', 'camara'], ['elegirFoto', 'galeria']]) {
 $('quitarTicket').addEventListener('click', () => { cola.shift(); di(''); ensenar(); });
 $('formTicket').addEventListener('submit', async (e) => {
   e.preventDefault(); const p = actual, quien = $('quienTicket').value.trim(), b = e.target.querySelector('button[type=submit]');
-  if (!p || !yo) return; if (!quien) return di('Pon quién lo sube');
+  if (!p || !yo) return; if (!quien) { pedirQuien('quienTicket'); return di('Di quién lo sube'); }
   const escrito = $('importeTicket').value.trim(), importe = escrito ? aCentimos(escrito) : null; if (escrito && importe === null) return di('No entiendo el importe. Escríbelo así: 23,45, o déjalo vacío');
   b.disabled = true;
   try {
     await dejar(yo.vivas()[0], { quien, que: $('queTicket').value, tipo: p.tipo, bytes: p.bytes, importe, pagadoCon: $('conTicket').value }); if (!yo) return;
     $('queTicket').value = $('importeTicket').value = $('conTicket').value = ''; cola.shift();
     di(puerta.subeTickets() ? 'Guardado. Subiendo a Drive…' : 'Guardado en este aparato. Subirá a Drive cuando esté conectado', true);
-    await yo.recordar(quien); subirTickets(); ensenar();
+    await yo.recordar(quien); quienHecho(); subirTickets(); ensenar();
   } catch (x) { console.error(x); di('No ha podido ser. Prueba otra vez'); } finally { b.disabled = false; }
 });
 

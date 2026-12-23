@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://www.googleapis.com https://oauth2.googleapis.com; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://www.googleapis.com https://oauth2.googleapis.com; frame-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#2a1a8a">
@@ -64,10 +64,12 @@
 
 <main id="principal" hidden>
   <section class="grande">
+    <div class="mandos"><button id="tapar" type="button"></button><button id="letra" type="button"></button><button id="oscuro" type="button"></button></div>
     <p id="titulo"></p>
     <p id="cifra"></p>
     <p id="cifra2"></p>
     <p id="sin"></p>
+    <p id="ritmo"></p>
     <ul id="segun"></ul>
     <button id="ponerFalta" type="button" hidden>Poner lo que falta</button>
     <button id="leerExcel" type="button" hidden>Leer los Excel nuevos</button>
@@ -83,10 +85,61 @@
     <p id="avisoCambiada" class="aviso" role="status"></p>
   </form>
   <ul id="avisos" hidden></ul>
+  <section class="hoja" id="version" hidden><div id="filasVersion"></div></section>
+  <section class="hoja" id="persona" hidden><div id="filasPersona"></div></section>
+  <section class="hoja" id="gemelos" hidden><div id="filasGemelos"></div></section>
+  <section class="hoja" id="compartido" hidden>
+    <p id="textoCompartido"></p>
+    <div class="botones"><button id="meterCompartido" type="button" class="corto">Meter en la aplicación</button><button id="quitarCompartido" type="button" class="corto">No, quitarlo</button></div>
+  </section>
+  <section class="hoja" id="medias" hidden>
+    <p id="textoMedias"></p>
+    <div class="botones"><button id="seguirMedias" type="button" class="corto">Seguir contando</button><button id="quitarMedias" type="button" class="corto">Quitarlo</button></div>
+  </section>
+  <section class="hoja" id="hoy" hidden>
+    <h2 class="linea"><span>Lo de hoy</span><span id="resumenHoy"></span></h2>
+    <progress id="barraHoy" value="0" max="1" aria-label="Cosas hechas hoy"></progress>
+    <ul id="filasHoy"></ul>
+    <div id="cafe" hidden>
+      <svg viewBox="0 0 64 64" width="64" height="64" aria-hidden="true"><g class="humo"><path d="M22 20c-4-5 4-7 0-13"/><path d="M32 20c-4-5 4-7 0-13"/><path d="M42 20c-4-5 4-7 0-13"/></g><path class="taza" d="M12 26h38v14a14 14 0 0 1-14 14H26a14 14 0 0 1-14-14z"/><path class="asa" d="M50 30h3a6 6 0 0 1 0 13h-4"/><path class="plato" d="M10 59h42"/></svg>
+      <p>Todo hecho. Te has ganado un café.</p>
+    </div>
+    <p id="manana" class="nota" hidden></p>
+    <details id="verParte">
+      <summary>El parte del día</summary>
+      <div id="textoParte"></div>
+      <div class="botones"><button id="escuchar" type="button" class="corto">Escuchar</button><button id="mandar" type="button" class="corto">Mandar o copiar</button></div>
+      <p id="avisoParte" class="nota" role="status"></p>
+    </details>
+  </section>
+  <section class="hoja" id="desde" hidden>
+    <details>
+      <summary>Por qué ha cambiado la cifra<small id="resumenDesde"></small></summary>
+      <div id="filasDesde"></div>
+    </details>
+  </section>
+  <section class="hoja" id="motor" hidden>
+    <details>
+      <summary>El motor ha cambiado las previsiones<small id="resumenMotor"></small></summary>
+      <div id="filasMotor"></div>
+    </details>
+  </section>
+  <section class="hoja" id="donde" hidden>
+    <details>
+      <summary>Cuánto tiene que haber y dónde<small id="resumenDonde"></small></summary>
+      <div id="filasDonde"></div>
+      <details id="piezasDonde" hidden><summary>Con qué billetes pagar la saca</summary><p id="notaDonde" class="nota"></p><div id="filasPagar"></div><h3>Todo lo contado</h3><div id="filasPiezas"></div></details>
+      <details id="cicloDonde" hidden><summary>Los arqueos de este ciclo</summary><div id="filasCiclo"></div></details>
+      <details id="pasadasDonde" hidden><summary>Cómo acabó cada saca</summary><div id="filasPasadas"></div></details>
+      <div class="botones"><button id="hacerArqueo" type="button" class="corto">Hacer un arqueo</button><button id="llevarDinero" type="button" class="corto">He llevado dinero de un sitio a otro</button><button id="copiarArqueo" type="button" class="corto" hidden>Copiar el último arqueo</button></div>
+      <p id="avisoDonde" class="nota" role="status"></p>
+    </details>
+  </section>
   <section class="hoja" id="camino" hidden>
     <details>
       <summary>El dinero, día a día<small id="resumenCamino"></small></summary>
       <p id="notaCamino" class="nota">Lo que habrá al acabar cada día, con el efectivo y el banco juntos y sin el cambio que no se toca. Lo de las máquinas cuenta el día que se recoge. Toca un día para ver qué entra y qué sale.</p>
+      <div id="dibujoCamino"></div>
       <div id="filasCamino"></div>
     </details>
   </section>
@@ -107,8 +160,11 @@
         <div><label for="importe">Efectivo contado</label>
           <input id="importe" inputmode="decimal" autocomplete="off" placeholder="640,50" required></div>
       </div>
-      <label for="quien">Quién lo apunta</label>
-      <input id="quien" autocomplete="off" required>
+      <div class="quien">
+        <label for="quien">Quién lo apunta</label>
+        <div class="nombres botones"></div>
+        <input id="quien" autocomplete="off" maxlength="40">
+      </div>
       <fieldset id="cajaMotivo" class="cual" hidden></fieldset>
       <button type="submit">Guardar</button>
       <p id="avisoApunte" class="aviso" role="status"></p>
@@ -119,6 +175,31 @@
       <summary>Diferencias de caja<small id="resumenDifs"></small></summary>
       <p class="nota">Lo contado menos lo que dice el cierre de Strator, turno a turno. Es solo para mirarlo: la cuenta de la saca usa lo contado.</p>
       <div id="filasDifs"></div>
+    </details>
+  </section>
+  <section class="hoja" id="ultimo" hidden>
+    <details>
+      <summary>Lo último apuntado<small id="resumenUltimo"></small></summary>
+      <p class="nota">Quién ha apuntado qué y desde dónde, en las dos últimas semanas. Para cambiar algo, ve a «Poner datos a mano».</p>
+      <ul id="filasUltimo"></ul>
+    </details>
+  </section>
+  <section class="hoja" id="agenda" hidden>
+    <details>
+      <summary>Próximos días<small id="resumenAgenda"></small></summary>
+      <ul id="choques" class="ojo" hidden></ul>
+      <div id="filasAgenda"></div>
+      <details id="luego"><summary>Más adelante</summary><div id="filasLuego"></div></details>
+      <p id="notaAgenda" class="nota"></p>
+      <p id="diceSuper" class="nota" role="status"></p>
+      <div class="botones"><button id="mirarSuper" type="button" class="corto">Mirar el Mercadona ahora</button><button id="alTelefono" type="button" class="corto">Llevar a Google Calendar</button></div>
+      <div id="pasosTelefono" role="status"></div>
+    </details>
+  </section>
+  <section class="hoja" id="semana" hidden>
+    <details>
+      <summary>Cómo van las ventas<small id="resumenSemana"></small></summary>
+      <div id="filasSemana"></div>
     </details>
   </section>
   <section class="hoja" id="tickets">
@@ -139,8 +220,11 @@
           <div><label for="importeTicket">Importe (si quieres)</label><input id="importeTicket" inputmode="decimal" autocomplete="off" placeholder="23,45"></div>
           <div><label for="conTicket">Pagado con</label><select id="conTicket"><option value="">Sin decir</option><option>caja</option><option>banco o tarjeta</option><option>dinero propio</option></select></div>
         </div>
-        <label for="quienTicket">Quién lo sube</label>
-        <input id="quienTicket" autocomplete="off" maxlength="40">
+        <div class="quien">
+          <label for="quienTicket">Quién lo sube</label>
+          <div class="nombres botones"></div>
+          <input id="quienTicket" autocomplete="off" maxlength="40">
+        </div>
         <button type="submit">Subir a Drive</button>
         <button id="quitarTicket" type="button" class="suave">Quitar esta foto</button>
       </form>
@@ -151,8 +235,11 @@
   <section class="hoja" id="mano" hidden>
     <details id="detalleMano">
       <summary>Poner datos a mano<small id="resumenMano" class="duda"></small></summary>
-      <label for="quienMano">Quién lo apunta</label>
-      <input id="quienMano" autocomplete="off">
+      <div class="quien">
+        <label for="quienMano">Quién lo apunta</label>
+        <div class="nombres botones"></div>
+        <input id="quienMano" autocomplete="off" maxlength="40">
+      </div>
       <p id="avisoMano" class="aviso" role="status"></p>
       <div id="filasMano"></div>
     </details>
@@ -186,6 +273,12 @@
     </details>
   </section>
   <section id="lineas"></section>
+  <section class="hoja" id="guia">
+    <details>
+      <summary>¿Cómo se hace?<small id="resumenGuia">Lo de cada día, paso a paso</small></summary>
+      <div id="filasGuia"></div>
+    </details>
+  </section>
   <section class="hoja" id="conexion" hidden>
     <details>
       <summary>Conexión con los demás aparatos<small id="resumenConexion" class="duda"></small></summary>
@@ -222,6 +315,7 @@
         <input id="nombreAparato" autocomplete="off" maxlength="40" required>
         <button type="submit" class="suave">Guardar el nombre</button>
       </form>
+      <button id="cambiarPersona" type="button" class="suave">Decir de quién es este aparato</button>
       <p id="avisoAparatos" class="aviso" role="status"></p>
       <div id="sitioAparatos"></div>
     </details>
@@ -244,6 +338,13 @@
     <button id="actualizar" type="button" class="suave">Poner al día</button>
     <button id="cerrar" type="button" class="suave">Cerrar con llave</button>
   </div>
+  <nav id="barra" aria-label="Lo que más se usa">
+    <button type="button" data-ir="inicio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg>Inicio</button>
+    <button type="button" data-ir="caja"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v11H3z"/><circle cx="12" cy="12.500" r="2.600"/></svg>Caja</button>
+    <button type="button" data-ir="ticket"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg>Ticket</button>
+    <button type="button" data-ir="archivos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m-4 4l4-4 4 4"/><path d="M4 14v6h16v-6"/></svg>Archivos</button>
+    <button type="button" data-ir="mano"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4L16 5l3 3L8 19z"/></svg>A mano</button>
+  </nav>
 </main>
 <script type="module" src="app.js"></script>
 </body>

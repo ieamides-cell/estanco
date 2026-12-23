@@ -1,0 +1,26 @@
+// «¿Cómo se hace?»: una guía corta para quien no conoce la aplicación. Cada respuesta lleva a su sitio.
+import { el } from './apuntar.js';
+import { ir } from './portada.js';
+
+const $ = (id) => document.getElementById(id);
+export const GUIA = [
+  ['Apuntar la caja al cerrar un turno', ['Elige el turno.', 'Escribe el efectivo, o toca «Contar billetes, monedas o montones» y pon cuántos hay de cada uno.', 'Mira que ponga quién lo apunta y guarda. Si hay diferencia con el cierre, te la dice.'], ['caja', 'Apuntar la caja']],
+  ['Subir el ticket de una compra', ['Haz la foto y mira que se lea bien.', 'Di con qué se pagó y toca «Subir a Drive».', 'También puedes hacerle la foto con el móvil, tocar «Compartir» y elegir Estanco.'], ['ticket', 'Subir un ticket']],
+  ['Contar el dinero y ver si está todo', ['Di qué cajas están dentro de lo que cuentas.', 'La aplicación te dice cuánto se supone que hay en cada sitio.', 'Escribe cuánto hay de verdad. Si falta o sobra, lo dice, y también cuánto hay que pedir para la saca.', 'Para pasarlo a los chats de los Excel, abre «Cuánto tiene que haber y dónde» y toca «Copiar el último arqueo».'], ['arqueo', 'Hacer un arqueo']],
+  ['Recoger el dinero de una máquina', ['Di de cuál, cuánto has cogido y si queda algo dentro.', 'Cuando metas el archivo de recaudaciones, vale lo del archivo y no se cuenta dos veces.'], ['mueve', 'Apuntarlo']],
+  ['Llevar dinero del estanco a casa, o al revés', ['Di de dónde sale, a dónde va, cuánto y cuándo.', 'El total no cambia: solo cambia de sitio.'], ['mueve', 'Apuntarlo']],
+  ['Me han hecho un Bizum que no es de una venta', ['Busca «Bizum recibidos» en «Poner datos a mano».', 'Toca «No es una venta» en el que sea. Así no se quita de la caja.', 'Si no dices nada, cuenta como una venta.'], ['bizum', 'Ver los Bizum']],
+  ['El día que se paga la saca', ['Antes de pagar, haz un arqueo. En «Con qué billetes pagar la saca» te dice cuáles dar.', 'Paga la saca.', 'Después haz el corte cero: el dinero que queda, las máquinas y el tabaco. Desde ahí empieza la cuenta de la siguiente.', 'También se puede pasar a los chats de los Excel con «Copiar el último arqueo».'], ['corte', 'Hacer el corte cero']],
+  ['Meter los archivos de la mañana', ['Toca el recuadro y elígelos todos juntos. Da igual el orden.', 'Si alguno ya estaba, no se cuenta dos veces.'], ['archivos', 'Meter los archivos']],
+  ['Me he equivocado al apuntar algo', ['Busca lo que apuntaste en «Poner datos a mano» y toca «Corregir».', 'Si es la caja de un turno, apúntala otra vez: te pregunta cuál vale.', 'Lo de antes no se borra, así que no se pierde nada.'], ['mano', 'Ver lo apuntado']],
+  ['Ver qué han apuntado los demás', ['Abre «Lo último apuntado». Dice quién ha apuntado qué, cuándo y desde qué aparato.', 'Lo que todavía no has visto sale con la palabra «Nuevo».'], null],
+  ['Ver las sacas en el calendario del teléfono', ['Hazlo en el ordenador: desde el móvil, Google no deja.', 'En «Próximos días», toca «Llevar a Google Calendar» y sigue los pasos.', 'Solo lleva los días de las sacas y las fiestas. Ningún importe.'], ['agenda', 'Ver los próximos días']],
+  ['Hay clientes delante', ['Arriba del todo, toca «Tapar cifras». Para verlas otra vez, toca «Ver cifras».'], ['inicio', 'Ir arriba']],
+  ['No hay internet', ['Se puede apuntar igual. Se queda guardado en este aparato y se manda a los demás cuando vuelva.', 'Los tickets también: suben a Drive solos en cuanto haya conexión.'], null],
+  ['He cerrado a medio contar', ['Abre otra vez con tu contraseña. Lo que estabas contando sigue ahí un día entero.'], null],
+];
+$('filasGuia').replaceChildren(...GUIA.map(([que, pasos, a]) => {
+  const d = el('details'), ol = el(pasos.length > 1 ? 'ol' : 'div'); ol.append(...pasos.map((p) => el(pasos.length > 1 ? 'li' : 'p', '', p))); d.append(el('summary', '', que), ol);
+  if (a) { const b = el('button', 'corto', a[1]); b.type = 'button'; b.addEventListener('click', () => ir(a[0])); d.append(b); }
+  return d;
+}));

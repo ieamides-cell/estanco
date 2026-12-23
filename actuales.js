@@ -3,7 +3,8 @@
 import { euros, dia, sumarDias, diasEntre, corta } from './dinero.js';
 import { csv, excel, plano } from './leer.js';
 import { componer, vigentes } from './archivos.js';
-import { lista, dato, prever, comoSaca } from './mano.js';
+import { lista, dato, prever, comoSaca, pagadas } from './mano.js';
+import { conCorte } from './corte.js';
 
 export const LISTA = 'ACTUALES.csv', HOJA = 'APLICACION';
 const LIBROS = { 'TESORERIA_ACTUAL.xlsx': 'Tesorería', 'MOTOR_ACTUAL.xlsx': 'Motor' }, CUANTOS = 5;
@@ -111,6 +112,11 @@ export function antes(base, { filas: todas, avisos, actual }, v, ahora) {
     const partes = ['casa', 'estanco'].map((s) => ({ texto: EN[s], normal: usa[s]?.importe ?? null, estado: !usa[s] ? 'no está en el Excel' : `${usa[s].contado ? 'contado' : 'calculado'} el ${cuandoDice(usa[s].cuando)}${usa[s].app ? ', aquí' : ', en el Excel'}` }));
     recuento = { ...(est?.app ? { cerrados: R.cerrados, abierta: R.abierta, vendido: R.vendido, sinAyer: R.sinAyer, maquinas: R.maquinas } : {}), cuando: cuando[0], hasta: cuando.at(-1), tienda: est?.cuando ?? cuando[0], importe: sin.length ? null : usa.casa.importe + est.importe, partes, excel: true,
       titulo: 'Dinero en casa y en el estanco', estado: `${hay.every((s) => usa[s].contado) ? 'contado' : hay.some((s) => usa[s].contado) ? 'parte contado y parte calculado' : 'calculado'} · ${cuando[0] === cuando.at(-1) ? cuandoDice(cuando[0]) : `del ${corta(cuando[0])} al ${corta(cuando.at(-1))}`}`, sinSaber: `Cuánto hay ${sin.map((s) => EN[s].toLowerCase()).join(' y ')}` };
+    if (!sin.length) {
+      // Lo llevado de un sitio a otro entre las dos fotos estaría dos veces, o ninguna.
+      recuento.porSitio = Object.fromEntries(['casa', 'estanco'].map((s) => [s, { importe: usa[s].importe, cuando: usa[s].cuando }]));
+      for (const m of base.movidos ?? []) { const c = m.cuando > usa.casa.cuando, e = m.cuando > est.cuando; if (c === e) continue; const i = (m.que === 'aCasa' ? 1 : -1) * (c ? m.importe : -m.importe); recuento.importe += i; partes.push({ texto: m.que === 'aCasa' ? 'Llevado del estanco a casa' : 'Llevado de casa al estanco', normal: i, estado: `el ${cuandoDice(m.cuando)}, entre las dos cuentas` }); }
+    }
     if (est && !est.app) {
       cambio = dato(v, 'cambio') ?? undefined; // lo que dijera un recuento más antiguo ya no cuenta
       const lleva = dentroDe(est.incluye ?? ''), T = base.ajustes.turnos, nombre = (t) => (t === null ? T.at(-1).nombre : T.find((y) => plano(y.nombre) === t)?.nombre);
@@ -136,12 +142,12 @@ export function antes(base, { filas: todas, avisos, actual }, v, ahora) {
 
   // La saca que toca: la primera sin pagar, mirando en los dos sitios.
   const suma = (ls) => ls.reduce((s, l) => (s === null || l.importe == null ? null : s + l.importe), 0), deSaca = Map.groupBy(hechos('saca'), (f) => f.dia), sacasM = lista(v, 'saca').filter((s) => !s.varios).map((s) => s.datos);
-  const pagadaM = (f) => sacasM.some((s) => s.pago === f && s.pagada), pagadaE = (f) => deSaca.get(f)?.some((l) => l.estado === 'pagado');
+  const yaM = pagadas(v), pagadaM = (f) => yaM.has(f), pagadaE = (f) => deSaca.get(f)?.some((l) => l.estado === 'pagado');
   const sacaE = [...deSaca].filter(([f]) => !pagadaE(f) && !pagadaM(f)).sort((a, b) => a[0].localeCompare(b[0])).map(([pago, ls]) => {
     const oficial = ls.find((l) => /^total\b/.test(plano(l.texto)) && l.estado !== 'por confirmar'), si = ls.filter((l) => l !== oficial && !/^total\b/.test(plano(l.texto)) && l.estado !== 'por confirmar');
     return { pago, excel: true, oficial: oficial?.importe == null ? null : { importe: oficial.importe, estado: 'total de Logista, en el Excel' }, lineas: si.map((l) => ({ texto: l.texto, importe: l.importe, estado: l.sabe || 'en el Excel' })), dudosas: ls.filter((l) => l.estado === 'por confirmar') };
   })[0];
-  const deAqui = sacasM.filter((s) => !s.pagada && !pagadaE(s.pago)).sort((a, b) => a.pago.localeCompare(b.pago))[0];
+  const deAqui = sacasM.filter((s) => !pagadaM(s.pago) && !pagadaE(s.pago)).sort((a, b) => a.pago.localeCompare(b.pago))[0];
   let saca = deAqui && comoSaca(deAqui);
   if (sacaE && (!saca || sacaE.pago <= saca.pago)) {
     const [e, m] = [sacaE, saca].map((s) => (s ? s.oficial?.importe ?? (s.lineas.length ? suma(s.lineas) : null) : null));
@@ -200,7 +206,7 @@ export function antes(base, { filas: todas, avisos, actual }, v, ahora) {
     return normal == null || poco == null ? null : { dia: f, normal, poco, origen: 'motor', estado: 'del motor', ...(suyas[0].hora ? { desde: suyas[0].hora } : {}) };
   };
   const desde = recuento?.ultima?.dia ?? recuento?.sinAyer ?? dia(recuento?.tienda ?? recuento?.cuando ?? hoy);
-  const prevision = prever(v, { saca, desde, hoy, recogidas: base.recogidas ?? [], cerrados: base.ajustes.cerrado, motor, motorDe: actual, maquinas: base.maquinas });
+  const prevision = prever(v, { saca, desde, hoy, recogidas: (base.recogidas ?? []).filter((r) => r.importe == null), cerrados: base.ajustes.cerrado, motor, motorDe: actual, maquinas: base.maquinas });
 
   const usados = deExcel ? ['casa', 'estanco'].filter((s) => usa[s] && !usa[s].app).map((s) => [EN[s].toLowerCase(), usa[s].cuando]) : [];
   const deAntes = (base.avisosMano ?? []).filter((a) => !(deExcel && !est?.app && a.startsWith('En el recuento hay')) && !(saca?.pago !== base.saca?.pago && a.startsWith('La saca era para')));
@@ -243,7 +249,7 @@ export function despues(d) {
 // Todo junto: lo puesto a mano, los Excel buenos y los archivos de la mañana.
 export const actualDe = (lecturas) => vigentes(lecturas).get('actuales');
 export function juntarTodo(base, lecturas, v, ahora) {
-  const l = actualDe(lecturas); if (!l) return componer(base, lecturas, ahora);
+  const l = actualDe(lecturas); if (!l) return conCorte(componer(base, lecturas, ahora), v);
   const maquinas = [...vigentes(lecturas).values()].flatMap((x) => (x.tipo === 'valor' ? x.datos.huchas : x.tipo === 'recogidas' ? x.datos.hechas : [])).map((x) => x.maquina);
-  return despues(componer(antes({ ...base, maquinas: [...new Set(maquinas)] }, l.datos, v, ahora), lecturas, ahora));
+  return conCorte(despues(componer(antes({ ...base, maquinas: [...new Set(maquinas)] }, l.datos, v, ahora), lecturas, ahora)), v);
 }

@@ -1,9 +1,14 @@
 // Formularios para poner a mano lo que no viene en ningún archivo. Solo pantalla: guardar y calcular lo hacen otros.
+import { apuntarMedias, dejarMedias, olvidarMedias, pintarMedias, tocaPoner, loQueToca } from './medias.js';
 import { aCentimos, euros, corta, larga, dia, sumarDias, diasEntre } from './dinero.js';
-import { dato, lista, previsto, festivo, abiertoAntes, claveConcepto } from './mano.js';
-import { CLASES, ENTRAN, nombreClase, aLocal } from './archivos.js';
-import { SITIOS } from './saca.js';
+import { dato, lista, previsto, festivo, abiertoAntes, claveConcepto, pagadas } from './mano.js';
+import { CLASES, ENTRAN, nombreClase, aLocal, vigentes } from './archivos.js';
+import { proximaEntrega } from './calendario.js';
+import { QUEDA, JUNTO, verCorte, contraAnterior, parada, conMovimientos, contadoTarde } from './corte.js';
+import { SITIOS, quedaDentro } from './saca.js';
+import { esperado, cuadra, trasPagar, cuadraTrasPagar, recuadra, baseDe, diceCuadra, nombrePieza, arqueos, cuentaFinal, dicePedir } from './arqueo.js';
 import { tabla, aceptar, claveAparte, MINIMO, SEMANAS } from './prevision.js';
+import { pedirQuien, quienHecho } from './quien.js';
 
 export const el = (tag, clase, texto) => { const e = document.createElement(tag); if (clase) e.className = clase; if (texto != null) e.textContent = texto; return e; };
 const cifra = (c) => (c == null ? '' : euros(c).replace(' €', ''));
@@ -11,18 +16,26 @@ const hora = (t) => `${corta(t)} a las ${t.slice(11, 16)}`;
 let ctx = null, n = 0;
 const montadas = new Map(); // id de la fila -> { caja, texto, montar }
 
-// ---- Contar billetes y monedas: se pone cuántos hay de cada uno y la suma va sola a la casilla del importe.
+// ---- Contar: cuántos billetes y monedas hay de cada uno, y además montones ya contados. La suma va sola a la casilla del importe.
+// Quien cuenta de una vez escribe el total y no toca esto. `antes`: lo que se contó la otra vez, al corregir.
 const PIEZAS = [50000, 20000, 10000, 5000, 2000, 1000, 500, 200, 100, 50, 20, 10, 5, 2, 1];
-export function contador(casilla) {
-  const d = el('details', 'contador'), rejilla = el('div', 'piezas'), total = el('p', 'nota'), hay = []; let puesto = null;
+export function contador(casilla, antes) {
+  const d = el('details', 'contador'), rejilla = el('div', 'piezas'), total = el('p', 'nota'), hay = [], montones = []; let puesto = null;
   const sumar = () => {
     const mal = hay.find((x) => !/^\d{0,5}$/.test(x.i.value.trim()));
     if (mal) { total.textContent = `No entiendo «${mal.i.value.trim()}» en los de ${nombre(mal.c)}. Pon solo cuántos hay`; casilla.value = ''; puesto = null; return; }
-    const alguno = hay.some((x) => x.i.value.trim()), s = hay.reduce((a, x) => a + x.c * Number(x.i.value.trim() || 0), 0);
+    const alguno = montones.length > 0 || hay.some((x) => x.i.value.trim()), s = hay.reduce((a, x) => a + x.c * Number(x.i.value.trim() || 0), 0) + montones.reduce((a, x) => a + x, 0);
     total.textContent = alguno ? `Suman ${euros(s)}` : ''; casilla.value = puesto = alguno ? cifra(s) : '';
   };
-  const nombre = (c) => (c < 100 ? `${c} cént.` : `${c / 100} €`);
-  d.append(el('summary', '', 'Contar billetes y monedas'), rejilla, total); total.setAttribute('role', 'status');
+  const nombre = nombrePieza;
+  // Los montones: «seis mil por aquí, dos mil ochocientos por allá». Se tocan para quitarlos.
+  const pila = el('div', 'montones'), fila = el('div', 'otro'), hueco = el('div'), lm = el('label', '', 'Un montón ya contado'), im = el('input'), dicho = el('p', 'nota'), lista = el('ul'); lm.htmlFor = im.id = `m${n += 1}`; im.inputMode = 'decimal'; im.autocomplete = 'off'; im.dataset.monton = 1; dicho.setAttribute('role', 'status');
+  const verPila = () => lista.replaceChildren(...montones.map((x, k) => { const li = el('li'), b = boton('', () => { montones.splice(k, 1); verPila(); sumar(); avisa(); }); b.append(el('span', '', `${euros(x)} ✕`)); b.setAttribute('aria-label', `Quitar el montón de ${euros(x)}`); li.append(b); return li; }));
+  const avisa = () => casilla.dispatchEvent(new Event('change', { bubbles: true }));
+  const otro = () => { const x = aCentimos(im.value); dicho.textContent = ''; if (!im.value.trim()) return true; if (!x || x < 0) { dicho.textContent = `No entiendo «${im.value.trim()}». Escríbelo así: 640,50`; return false; } montones.push(x); im.value = ''; verPila(); sumar(); avisa(); return true; };
+  im.addEventListener('input', (ev) => ev.stopPropagation()); im.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); otro(); im.focus(); } });
+  hueco.append(lm, im); fila.append(hueco, boton('Sumar', () => { otro(); im.focus(); })); pila.append(fila, dicho, lista);
+  d.append(el('summary', '', 'Contar billetes, monedas o montones'), rejilla, pila, total); total.setAttribute('role', 'status');
   for (const c of PIEZAS) {
     const caja = el('div'), id = `m${n += 1}`, l = el('label', '', nombre(c)), i = el('input'); l.htmlFor = id; i.id = id; i.inputMode = 'numeric'; i.autocomplete = 'off'; i.placeholder = '0';
     i.addEventListener('input', sumar);
@@ -31,38 +44,56 @@ export function contador(casilla) {
     caja.append(l, i); rejilla.append(caja); hay.push({ c, i });
   }
   // Si después se escribe otro importe a mano, manda ese y lo contado se quita.
-  d.vaciar = () => { for (const x of hay) x.i.value = ''; total.textContent = ''; puesto = null; };
+  d.vaciar = () => { for (const x of hay) x.i.value = ''; montones.length = 0; im.value = ''; dicho.textContent = ''; verPila(); total.textContent = ''; puesto = null; };
+  // Lo contado, para guardarlo. Un montón escrito sin darle a «Sumar» también cuenta.
+  d.lee = () => { if (!otro()) return { fallo: true }; if (puesto === null || !puesto) return null; const piezas = Object.fromEntries(hay.filter((x) => Number(x.i.value.trim())).map((x) => [x.c, Number(x.i.value.trim())])); return { ...(Object.keys(piezas).length ? { piezas } : {}), ...(montones.length ? { montones: [...montones] } : {}) }; };
+  // Lo que hay escrito, tal cual, para seguir después.
+  d.toma = () => { const p = Object.fromEntries(hay.filter((x) => x.i.value.trim()).map((x) => [x.c, x.i.value])); return Object.keys(p).length || montones.length || im.value.trim() ? { p, montones: [...montones], suelto: im.value } : null; };
+  d.pon = (x) => { for (const y of hay) y.i.value = x.p[y.c] ?? ''; montones.splice(0, montones.length, ...x.montones); im.value = x.suelto; verPila(); if (Object.keys(x.p).length || montones.length) sumar(); d.open = true; };
+  if (antes) { for (const x of hay) if (antes.piezas?.[x.c]) x.i.value = antes.piezas[x.c]; montones.push(...(antes.montones ?? [])); verPila(); sumar(); }
   casilla.addEventListener('input', () => { if (puesto !== null && casilla.value !== puesto) d.vaciar(); });
   return d;
 }
 
 // ---- Piezas de formulario
 export function campo(c) {
+  if (c.dices) { const caja = el('div', 'supone'); return { caja, lee: () => null, ver: (v) => caja.replaceChildren(...c.dices(v)) }; }
   const caja = el('div', c.tipo === 'si' ? 'si' : ''), id = `m${n += 1}`, l = el('label', '', c.texto); l.htmlFor = id;
   const i = el(c.tipo === 'uno' ? 'select' : 'input'); i.id = id; i.autocomplete = 'off';
   if (c.tipo === 'uno') for (const [v, t] of c.ops) { const o = el('option', '', t); o.value = v; i.append(o); }
   else if (c.tipo === 'si') { i.type = 'checkbox'; i.checked = Boolean(c.valor); } else if (c.tipo === 'dia') i.type = 'date'; else if (c.tipo === 'clave') { i.type = 'password'; i.autocomplete = c.auto; } else if (c.tipo === 'momento') i.type = 'datetime-local'; else if (c.tipo === 'euros') i.inputMode = 'decimal';
   if (c.tipo !== 'si') i.value = c.tipo === 'euros' ? cifra(c.valor) : c.valor ?? '';
   if (c.sombra) i.placeholder = c.sombra;
+  if (c.titulo) caja.append(el('h3', '', c.titulo));
   if (c.tipo === 'si') caja.append(i, l); else caja.append(l, i);
-  if (c.contar) caja.append(contador(i));
+  const cuenta = c.contar && contador(i, c.cuenta); if (cuenta) caja.append(cuenta);
   if (c.nota) caja.append(el('p', 'nota', c.nota));
-  return { caja, entrada: i, lee: () => (c.tipo === 'si' ? i.checked : c.tipo === 'euros' ? (i.value.trim() ? aCentimos(i.value) ?? NaN : null) : c.tipo === 'clave' ? i.value : i.value.trim()) };
+  // Una cifra que dice un archivo no se pone sola: hay que tocarla.
+  if (c.dice != null) caja.append(boton(`Poner ${euros(c.dice)}`, () => { i.value = cifra(c.dice); i.dispatchEvent(new Event('input', { bubbles: true })); }));
+  return { caja, entrada: i, cuenta, lee: () => (c.tipo === 'si' ? i.checked : c.tipo === 'euros' ? (i.value.trim() ? aCentimos(i.value) ?? NaN : null) : c.tipo === 'clave' ? i.value : i.value.trim()) };
 }
 // `campos`: { nombre: {texto, tipo, valor, si} }. `si` dice cuándo se enseña. `hacer` devuelve el fallo, o nada si ha ido bien.
-export function formulario(campos, hacer, { boton = 'Guardar', dejar } = {}) {
+export function formulario(campos, hacer, { boton = 'Guardar', dejar, medias } = {}) {
   const f = el('form', 'dentro'), hay = Object.fromEntries(Object.entries(campos).map(([k, c]) => [k, campo(c)])), aviso = el('p', 'aviso'), b = el('button', '', boton);
   aviso.setAttribute('role', 'status'); f.noValidate = true;
   const valores = () => Object.fromEntries(Object.entries(hay).map(([k, c]) => [k, c.lee()]));
-  const ver = () => { const v = valores(); for (const [k, c] of Object.entries(campos)) if (c.si) hay[k].caja.hidden = !c.si(v); };
+  const ver = () => { const v = valores(); for (const [k, c] of Object.entries(campos)) { if (c.si) hay[k].caja.hidden = !c.si(v); hay[k].ver?.(v); } };
   f.append(...Object.values(hay).map((c) => c.caja), b);
-  if (dejar) { const x = el('button', 'suave', 'Dejarlo como estaba'); x.type = 'button'; x.addEventListener('click', dejar); f.append(x); }
+  if (dejar) { const x = el('button', 'suave', 'Dejarlo como estaba'); x.type = 'button'; x.addEventListener('click', () => { if (medias) { dejarMedias(); ctx?.apartar(); } dejar(); }); f.append(x); }
   f.append(aviso); f.addEventListener('input', ver); ver();
+  // `medias`: lo escrito se recuerda por si la aplicación se cierra antes de acabar. Cada casilla vuelve a la suya, por su texto.
+  if (medias) {
+    const toma = () => Object.entries(hay).filter(([, c]) => c.entrada).map(([k, c]) => ({ k, texto: campos[k].texto, v: c.entrada.value, c: c.cuenta?.toma() ?? null })), apunta = () => apuntarMedias(medias, f, toma), era = loQueToca(medias);
+    f.volver = () => { if (!era) return; for (const x of era) { const c = hay[x.k]; if (!c?.entrada || campos[x.k].texto !== x.texto) continue; if (x.c && c.cuenta) c.cuenta.pon(x.c); c.entrada.value = x.v; } f.dispatchEvent(new Event('input')); hay.cuando?.entrada.dispatchEvent(new Event('input')); ver(); };
+    for (const e of ['input', 'change']) f.addEventListener(e, apunta);
+  }
   f.addEventListener('submit', async (ev) => {
-    ev.preventDefault(); const v = valores(); let fallo = null;
+    ev.preventDefault(); let fallo = null; const cuenta = {};
+    for (const [k, c] of Object.entries(hay)) { const x = !c.caja.hidden && c.cuenta && c.cuenta.lee(); if (x?.fallo) { c.cuenta.open = true; fallo ??= `Hay un montón que no entiendo en «${campos[k].texto}»`; } else if (x && Object.keys(x).length) cuenta[k] = x; }
+    const v = valores();
     for (const [k, c] of Object.entries(campos)) { if (c.si && !c.si(v)) v[k] = null; else if (Number.isNaN(v[k])) fallo ??= `No entiendo «${c.texto}». Escríbelo así: 640,50`; }
     b.disabled = true;
-    try { fallo ??= await hacer(v); } catch (e) { console.error(e); fallo = 'No ha podido ser. Prueba otra vez'; } finally { b.disabled = false; }
+    try { fallo ??= await hacer(v, cuenta); if (!fallo && medias) { dejarMedias(); ctx?.apartar(); } } catch (e) { console.error(e); fallo = 'No ha podido ser. Prueba otra vez'; } finally { b.disabled = false; }
     aviso.textContent = fallo ?? '';
   });
   return { f, hay, ver };
@@ -74,8 +105,8 @@ const quitar = (clave, texto = 'Quitar') => boton(texto, (b) => { if (b.dataset.
 // Guarda y vuelve a montar la fila abierta. Devuelve el fallo, si lo hay.
 async function guardar(cambios) {
   const quien = document.getElementById('quienMano').value.trim();
-  if (!quien) { document.getElementById('quienMano').focus(); decir('Pon aquí quién lo apunta'); return 'Falta poner arriba quién lo apunta'; }
-  await ctx.guardar(cambios, quien);
+  if (!quien) { pedirQuien('quienMano'); decir('Di aquí quién lo apunta'); return 'Falta decir arriba quién lo apunta'; }
+  await ctx.guardar(cambios, quien); quienHecho();
   for (const f of montadas.values()) if (f.caja.open) f.montar();
   decir('Guardado en este aparato', true);
   return null;
@@ -83,13 +114,19 @@ async function guardar(cambios) {
 const decir = (t, bien = false) => { const a = document.getElementById('avisoMano'); a.textContent = t; a.classList.toggle('bien', bien); };
 
 // Una lista de cosas apuntadas, con su formulario debajo para añadir o corregir.
-function conLista(cont, { items, nuevo, formu, vacio }) {
+function conLista(cont, { items, nuevo, formu, vacio, medias }) {
   const ul = el('ul', 'puestos'), sitio = el('div');
   const abrir = (clave, valores) => { sitio.replaceChildren(formu(clave, valores, items.length ? () => { sitio.replaceChildren(mas()); } : null)); };
   const mas = () => boton(nuevo, () => abrir(null, {}), 'suave');
-  for (const x of items) { const li = el('li'), bs = el('div', 'botones'); li.append(el('b', '', x.texto)); if (x.nota) li.append(el('small', '', x.nota)); bs.append(...x.botones((v = x.datos) => abrir(x.clave, v), sitio)); li.append(bs); ul.append(li); }
-  cont.append(ul, sitio);
-  if (items.length || vacio === false) sitio.append(mas()); else abrir(null, {});
+  // Con mucho detalle, lo nuevo va arriba y los anteriores salen recogidos: si no, en el móvil hay que bajar varias pantallas.
+  const largos = items.some((x) => x.detalle), corrige = (x) => (v = x.datos) => { abrir(x.clave, v); if (largos) sitio.scrollIntoView({ block: 'start' }); };
+  items.forEach((x, i) => {
+    const li = el('li'), bs = el('div', 'botones'), dentro = largos && i ? el('details', 'anterior') : li; li.append(el('b', '', x.texto)); if (x.nota) li.append(el('small', '', x.nota));
+    if (dentro !== li) { dentro.append(el('summary', '', 'Ver y corregir')); li.append(dentro); }
+    if (x.detalle) dentro.append(x.detalle); bs.append(...x.botones(corrige(x), sitio)); dentro.append(bs); ul.append(li);
+  });
+  cont.append(...(largos ? [sitio, ul] : [ul, sitio]));
+  if ((items.length || vacio === false) && !tocaPoner(medias)) sitio.append(mas()); else abrir(null, {});
 }
 const nuevaClave = (tipo) => `${tipo}|${ctx.nuevoId()}`;
 
@@ -97,12 +134,12 @@ const nuevaClave = (tipo) => `${tipo}|${ctx.nuevoId()}`;
 const ORIGEN = [['factura', 'Factura de Logista'], ['pedido', 'Pedido, sin factura todavía'], ['ojo', 'Calculado a ojo']];
 const importeSaca = (s) => s.total ?? (s.pedido == null || s.recargas == null ? null : s.pedido + s.recargas);
 function saca(cont) {
-  const sacas = lista(ctx.v, 'saca'), items = sacas.filter((s) => !s.datos.pagada).sort((a, b) => a.datos.pago.localeCompare(b.datos.pago));
+  const ya = pagadas(ctx.v), sacas = lista(ctx.v, 'saca'), toca = proximaEntrega(ctx.lecturas, ctx.hoy, [...ya.keys(), ...sacas.map((s) => s.datos.pago)]), items = sacas.filter((s) => !ya.has(s.datos.pago)).sort((a, b) => a.datos.pago.localeCompare(b.datos.pago));
   conLista(cont, { nuevo: 'Apuntar otra saca', items: items.map((s) => ({ ...s, texto: `${larga(s.datos.pago)}: ${importeSaca(s.datos) == null ? 'falta el importe' : euros(importeSaca(s.datos))}`,
-    botones: (corregir, sitio) => [boton('Corregir', () => corregir()), boton('Ya está pagada', () => sitio.replaceChildren(formulario({ pagada: { texto: '¿Cuándo se pagó?', tipo: 'momento', valor: ctx.ahora, nota: 'Después hay que contar otra vez el dinero, para saber cuánto ha quedado.' } },
+    botones: (corregir, sitio) => [boton('Corregir', () => corregir()), boton('Ya está pagada', () => sitio.replaceChildren(formulario({ pagada: { texto: '¿Cuándo se pagó?', tipo: 'momento', valor: ctx.ahora, nota: 'Después haz el corte cero, para saber cuánto ha quedado.' } },
       (v) => (!v.pagada ? 'Pon el día y la hora' : v.pagada > ctx.ahora ? 'Ese momento todavía no ha llegado' : guardar([[s.clave, { ...s.datos, pagada: v.pagada }]])), { boton: 'Está pagada' }).f)), quitar(s.clave)] })),
   formu: (clave, v, dejar) => formulario({
-    pago: { texto: '¿Qué día se paga?', tipo: 'dia', valor: v.pago },
+    pago: { texto: '¿Qué día se paga?', tipo: 'dia', valor: v.pago ?? toca ?? undefined, ...(!v.pago && toca ? { nota: `El ${larga(toca)} llega una saca, según el calendario de Logista. Si no se paga ese día, cámbialo.` } : {}) },
     pedido: { texto: 'Importe del pedido', tipo: 'euros', valor: v.pedido }, origen: { texto: '¿De dónde sale ese importe?', tipo: 'uno', ops: ORIGEN, valor: v.origen ?? 'factura' },
     recargas: { texto: 'Recargas que hay que devolver a Logista', tipo: 'euros', valor: v.recargas, nota: 'Si no hay ninguna, pon 0.' },
     total: { texto: 'Total de Logista, si ya se sabe', tipo: 'euros', valor: v.total, nota: 'Si lo pones, sustituye al pedido y a las recargas.' },
@@ -117,36 +154,144 @@ function saca(cont) {
 // ---- El recuento, por sitios. Primero, qué cajas están dentro: con un turno ya cerrado basta con eso (S10).
 const NOTA = { casa: 'Todo lo que hay en casa.', estanco: 'Lo que hay en la tienda, sin el cambio.', usa: 'El que se podría gastar si hiciera falta.', queda: 'El que no se toca nunca.' };
 const LO_DE = [['', 'No se ha recogido'], ['si', 'Sí, está en lo contado'], ['no', 'Se ha recogido, pero está aparte']];
+const antes = (cuando) => abiertoAntes(dia(cuando), ctx.d.ajustes.cerrado, ctx.v);
+const ops = (cuando) => {
+  const T = ctx.d.ajustes.turnos, a = `la del ${corta(antes(cuando))}`, h = dia(cuando) === ctx.hoy ? 'la de hoy' : `la del ${corta(cuando)}`, A = `L${a.slice(1)}`;
+  return [['', 'Elige una'], ['n', `Ni ${a} ni ${h}`], ['0', `${A}, y nada de ${h}`], ...T.flatMap((t, i) => [[`a${i}`, `${A} y ${h} a medias, con el turno de ${t.nombre} abierto`], [`${i + 1}`, i + 1 === T.length ? `${A} y ${h} entera` : `${A} y ${h}, turno de ${t.nombre} ya cerrado`]])];
+};
+const estaba = (r) => (r.cerrados == null ? '' : r.abierta ? `a${r.cerrados}` : r.sinAyer ? 'n' : `${r.cerrados}`);
+// Lo que se pregunta siempre que se cuenta, y cómo queda guardado. Lo usan el recuento y el corte cero.
+const VENDIDO = (v) => ({ texto: 'Efectivo que marcaba Strator en ese momento', tipo: 'euros', valor: v.vendido, si: (x) => x.cajas.startsWith('a'), nota: 'Hace falta para no contar dos veces lo vendido antes del recuento.' });
+function contado(x, nombres = SITIOS) {
+  if (!x.cuando) return { fallo: 'Pon cuándo se ha contado' };
+  if (x.cuando > ctx.ahora) return { fallo: 'Ese momento todavía no ha llegado' };
+  if (!x.cajas) return { fallo: 'Di qué cajas están dentro' };
+  const falta = Object.keys(SITIOS).find((k) => x[k] == null); if (falta) return { fallo: `Falta «${nombres[falta]}». Si no hay nada, pon 0` };
+  const abierta = x.cajas.startsWith('a'), sitios = Object.fromEntries(Object.keys(SITIOS).map((k) => [k, x[k]]));
+  return { datos: { cuando: x.cuando, importe: Object.values(sitios).reduce((s, i) => s + i, 0), sitios, cerrados: x.cajas === 'n' ? 0 : Number(x.cajas.replace('a', '')), abierta, vendido: abierta ? x.vendido : null, ...(x.cajas === 'n' ? { sinAyer: antes(x.cuando) } : {}) } };
+}
+// Los días que dice cada respuesta salen de la fecha del recuento.
+const conDias = (f) => { queueMicrotask(() => f.f.volver?.()); f.hay.cuando.entrada.addEventListener('input', () => { const c = f.hay.cuando.lee(); if (c) ops(c).forEach(([, t], i) => { f.hay.cajas.entrada.options[i].textContent = t; }); }); return f.f; };
 function recuento(cont) {
-  const T = ctx.d.ajustes.turnos, maquinas = [...new Set([...(ctx.d.huchas ?? []), ...(ctx.d.recogidas ?? [])].map((x) => x.maquina))].sort(), antes = (cuando) => abiertoAntes(dia(cuando), ctx.d.ajustes.cerrado, ctx.v);
-  const ops = (cuando) => {
-    const a = `la del ${corta(antes(cuando))}`, h = dia(cuando) === ctx.hoy ? 'la de hoy' : `la del ${corta(cuando)}`, A = `L${a.slice(1)}`;
-    return [['', 'Elige una'], ['n', `Ni ${a} ni ${h}`], ['0', `${A}, y nada de ${h}`], ...T.flatMap((t, i) => [[`a${i}`, `${A} y ${h} a medias, con el turno de ${t.nombre} abierto`], [`${i + 1}`, i + 1 === T.length ? `${A} y ${h} entera` : `${A} y ${h}, turno de ${t.nombre} ya cerrado`]])];
-  };
-  const estaba = (r) => (r.cerrados == null ? '' : r.abierta ? `a${r.cerrados}` : r.sinAyer ? 'n' : `${r.cerrados}`), items = lista(ctx.v, 'recuento').sort((a, b) => b.datos.cuando.localeCompare(a.datos.cuando)).slice(0, 4);
+  const maquinas = [...new Set([...(ctx.d.huchas ?? []).filter((h) => !h.junto), ...(ctx.d.recogidas ?? [])].map((x) => x.maquina))].sort(), items = lista(ctx.v, 'recuento').sort((a, b) => b.datos.cuando.localeCompare(a.datos.cuando)).slice(0, 4);
   const lleva = (r) => { const x = ops(r.cuando).find(([k]) => k && k === estaba(r)); return x ? ` · cajas dentro: ${x[1].toLowerCase()}` : ''; };
-  conLista(cont, { nuevo: 'Apuntar otro recuento', items: items.map((r, i) => ({ ...r, texto: `${hora(r.datos.cuando)}: ${euros(r.datos.importe)}`, nota: `${r.quien}${i ? ' · no se usa: hay uno más reciente' : lleva(r.datos)}`, botones: (corregir) => [boton('Corregir', () => corregir()), quitar(r.clave)] })),
+  const llama = new Map(arqueos(ctx.v, ctx.d.saca?.pago).map((x) => [x.clave, x.nombre])), ultimo = items[0]?.datos.cuando === ctx.d.recuento?.cuando;
+  conLista(cont, { medias: 'recuento', nuevo: 'Hacer un arqueo', items: items.map((r, i) => ({ ...r, detalle: detalleArqueo(r.datos, !i && ultimo), texto: `${llama.get(r.clave)}: ${euros(r.datos.importe)}`, nota: `${hora(r.datos.cuando)} · ${r.quien}${i ? ' · no se usa: hay uno más reciente' : lleva(r.datos)}`, botones: (corregir) => [boton('Corregir', () => corregir()), quitar(r.clave)] })),
     formu: (clave, v, dejar) => {
       const cuando = v.cuando ?? ctx.ahora, viejo = clave && !v.sitios ? `Antes estaba todo junto: ${euros(v.importe)}. Repártelo.` : 'Si en un sitio no hay nada, pon 0. Sin el banco ni lo que siga dentro de las máquinas.';
+      const { H, B, campos, pon } = maquinasYBancos(v);
       const f = formulario({
         cuando: { texto: '¿Cuándo se ha contado?', tipo: 'momento', valor: cuando },
         cajas: { texto: '¿Qué cajas están dentro de lo contado?', tipo: 'uno', ops: ops(cuando), valor: estaba(v), nota: viejo },
-        ...Object.fromEntries(Object.entries(SITIOS).map(([k, texto]) => [k, { texto, tipo: 'euros', valor: v.sitios?.[k], nota: NOTA[k], contar: true }])),
-        vendido: { texto: 'Efectivo que marcaba Strator en ese momento', tipo: 'euros', valor: v.vendido, si: (x) => x.cajas.startsWith('a'), nota: 'Hace falta para no contar dos veces lo vendido antes del recuento.' },
-        ...Object.fromEntries(maquinas.map((m) => [`de ${m}`, { texto: `Lo último recogido de ${m}, ¿está dentro?`, tipo: 'uno', ops: LO_DE, valor: v.maquinas?.[m] ?? '' }])),
-      }, (x) => {
-        if (!x.cuando) return 'Pon cuándo se ha contado';
-        if (x.cuando > ctx.ahora) return 'Ese momento todavía no ha llegado';
-        if (!x.cajas) return 'Di qué cajas están dentro';
-        const falta = Object.keys(SITIOS).find((k) => x[k] == null); if (falta) return `Falta «${SITIOS[falta]}». Si no hay nada, pon 0`;
-        const abierta = x.cajas.startsWith('a'), sitios = Object.fromEntries(Object.keys(SITIOS).map((k) => [k, x[k]]));
-        return guardar([[clave ?? nuevaClave('recuento'), { cuando: x.cuando, importe: Object.values(sitios).reduce((s, i) => s + i, 0), sitios, cerrados: x.cajas === 'n' ? 0 : Number(x.cajas.replace('a', '')), abierta, vendido: abierta ? x.vendido : null,
-          ...(x.cajas === 'n' ? { sinAyer: antes(x.cuando) } : {}), maquinas: Object.fromEntries(maquinas.map((m) => [m, x[`de ${m}`]]).filter(([, y]) => y)) }]]);
-      }, { dejar });
-      // Los días que dice cada respuesta salen de la fecha del recuento.
-      f.hay.cuando.entrada.addEventListener('input', () => { const c = f.hay.cuando.lee(); if (c) ops(c).forEach(([, t], i) => { f.hay.cajas.entrada.options[i].textContent = t; }); });
-      return f.f;
+        vendido: VENDIDO(v),
+        ...(clave ? {} : { supone: { dices: (x) => suponeQue(x, maquinas) } }),
+        ...Object.fromEntries(Object.entries(SITIOS).map(([k, texto]) => [k, { texto, tipo: 'euros', valor: v.sitios?.[k], nota: NOTA[k], contar: true, cuenta: v.cuenta?.[k] }])),
+        ...Object.fromEntries(maquinas.map((m) => [`de ${m}`, { texto: `Lo último recogido de ${m === JUNTO.hucha ? 'las máquinas' : m}, ¿está dentro?`, tipo: 'uno', ops: LO_DE, valor: v.maquinas?.[m] ?? '' }])),
+        ...campos({ hucha: 'Dentro de las máquinas, si se han abierto', banco: 'Los bancos, si se han mirado ahora', nota: 'Si no, déjalo en blanco: sigue valiendo lo último que se sabe.' }),
+      }, (x, cuenta) => {
+        const { fallo, datos } = contado(x); if (fallo) return fallo;
+        const contadas = pon(H, 'maquina', 'h', x).filter((y) => y.importe != null), miradas = pon(B, 'texto', 'b', x).filter((y) => y.importe != null);
+        // Con la hucha contada después de recoger ya no hace falta quitarla de la cuenta.
+        const nuevo = { ...datos, maquinas: Object.fromEntries(maquinas.map((m) => [m, x[`de ${m}`]]).filter(([m, y]) => y && !(y === 'si' && contadas.some((h) => h.maquina === m)))), ...(contadas.length ? { huchas: contadas } : {}), ...(miradas.length ? { bancos: miradas } : {}), ...conCuenta(cuenta, H) };
+        // Lo que tenía que haber se guarda ahora: después, la cuenta ya parte de este arqueo.
+        const c = clave ? recuadra(v, nuevo) : cuadra(ctx.d, ctx.r, nuevo);
+        return guardar([[clave ?? nuevaClave('recuento'), { ...nuevo, ...conComparacion(c, clave, v) }]]);
+      }, { dejar, ...(clave ? {} : { medias: 'recuento' }) });
+      return conDias(f);
     } });
+}
+
+// Lo que falta o sobra, y con qué arqueo se ha comparado.
+const conComparacion = (c, clave, v, pagada) => (c?.length ? { cuadra: c, ...(clave ? (v.base ? { base: v.base } : {}) : baseDe(ctx.v, ctx.d.recuento, pagada)) } : {});
+
+// Lo que se cuenta de cada máquina y de cada banco, con lo último que se sabe al lado. Lo usan el arqueo y el corte cero.
+const nombreHucha = (h) => (h.junto ? h.maquina : `Lo que queda en ${h.maquina}`);
+function maquinasYBancos(v, corte = false) {
+  const val = vigentes(ctx.lecturas).get('valor')?.datos.dentro ?? [], huchas = (ctx.d.huchas ?? []).filter((h) => h.importe || !parada(val.find((m) => m.maquina === h.maquina))).map((h) => { const q = quedaDentro(h, ctx.d.recogidas); return q.hechas.length ? { ...h, importe: q.importe, luego: q.vacia || q.mas ? 'vacia' : 'si', ultima: q.hechas.at(-1).cuando } : h; });
+  const conLo = (guardados, ahora, k, junto) => { if (guardados?.some((g) => g.junto && g.importe != null)) return [{ [k]: junto, junto: true }]; const xs = ahora.map((x) => ({ [k]: x[k], importe: x.importe, cuando: x.cuando, luego: x.luego, ultima: x.ultima, ...(x.junto ? { junto: true } : {}) })); for (const g of guardados ?? []) if (!g.junto && !xs.some((x) => x[k] === g[k])) xs.push({ [k]: g[k] }); return xs.length ? xs : [{ [k]: junto, junto: true }]; };
+  const H = conLo(v.huchas, huchas, 'maquina', JUNTO.hucha), B = conLo(v.bancos, conMovimientos(ctx.d.bancos ?? [], ctx.d.entradas), 'texto', JUNTO.banco), de = (xs, k, x) => xs?.find((y) => y[k] === x[k])?.importe;
+  const dice = (x, ojo) => (x.ultima ? { ...(x.luego === 'si' ? { dice: x.importe } : {}), nota: x.luego === 'si' ? `Quitando lo recogido el ${hora(x.ultima)}: ${euros(x.importe)}. ${ojo}` : `Se recogió el ${hora(x.ultima)}. Pon lo que haya quedado dentro. Si nada, 0.` } : x.luego ? { ...(x.luego === 'si' ? { dice: x.importe } : {}), nota: x.luego === 'si' ? `Con lo que se ha metido y sacado desde el ${hora(x.cuando)}: ${euros(x.importe)}. ${ojo}` : `Desde el ${hora(x.cuando)} se ha metido o sacado dinero del banco. Mira cuánto hay ahora. ${ojo}` } : x.importe == null ? { nota: x.junto && !corte ? 'La suma de todo. Si no lo sabes, déjalo en blanco.' : ojo } : { dice: x.importe, nota: `Lo último que sé, del ${hora(x.cuando)}: ${euros(x.importe)}. ${ojo}` });
+  const campos = ({ hucha, banco, nota, ojoHucha = 'Sin contar los tubos del cambio.', ojoBanco = nota }) => ({
+    ...Object.fromEntries(H.map((h, i) => [`h${i}`, { ...(i ? {} : { titulo: hucha }), texto: nombreHucha(h), tipo: 'euros', valor: de(v.huchas, 'maquina', h), contar: true, cuenta: v.cuenta?.[h.maquina], ...dice(h, i || corte ? ojoHucha : `${ojoHucha} ${nota}`) }])),
+    ...Object.fromEntries(B.map((b, i) => [`b${i}`, { ...(i ? {} : { titulo: banco }), texto: b.texto, tipo: 'euros', valor: de(v.bancos, 'texto', b), ...dice(b, ojoBanco) }])),
+  });
+  return { H, B, campos, pon: (xs, k, q, x) => xs.map((y, i) => ({ [k]: y[k], importe: x[`${q}${i}`], ...(y.junto ? { junto: true } : {}) })) };
+}
+// Los billetes de cada sitio, con el nombre del sitio y no con el de la casilla.
+const conCuenta = (cuenta, H) => { const xs = Object.entries(cuenta).map(([k, c]) => [/^h\d+$/.test(k) ? H[+k.slice(1)].maquina : k, c]); return xs.length ? { cuenta: Object.fromEntries(xs) } : {}; };
+// Antes de contar: «se supone que tienes que tener tanto. ¿Cuánto tienes de verdad?»
+function suponeQue(x, maquinas) {
+  if (!ctx.d.recuento) return [el('p', 'nota', 'Es el primer arqueo: todavía no sé cuánto tiene que haber. Desde el siguiente te lo digo antes de contar.')];
+  if (!x.cajas) return [el('p', 'nota', 'Di qué cajas están dentro y te digo cuánto se supone que tienes que tener.')];
+  const { datos } = contado({ ...x, ...Object.fromEntries(Object.keys(SITIOS).map((k) => [k, 0])) }); if (!datos) return [];
+  const xs = esperado(ctx.d, ctx.r, { ...datos, vendido: Number.isNaN(datos.vendido) ? null : datos.vendido, maquinas: Object.fromEntries(maquinas.map((m) => [m, x[`de ${m}`]])) }); if (!xs.length) return [];
+  return [el('h3', '', 'Se supone que tienes que tener'), ...xs.map((q) => { const l = el('div', 'linea'); l.append(el('div', '', q.texto), el('span', q.debia === null ? 'duda' : 'cuanto', q.debia === null ? 'no lo sé' : euros(q.debia))); if (q.porque) l.firstChild.append(el('small', '', `Porque ${q.porque}`)); return l; }), el('p', 'pregunta', '¿Cuánto tienes de verdad?')];
+}
+function tieneQueQuedar(x) {
+  if (!x.cajas || !x.saca || x.saca === 'otra') return [];
+  const { datos } = contado({ ...x, ...Object.fromEntries(Object.keys(SITIOS).map((k) => [k, 0])) }), e = datos && trasPagar(ctx.d, ctx.r, { ...datos, saca: x.saca, vendido: Number.isNaN(datos.vendido) ? null : datos.vendido }); if (!e) return [];
+  const l = el('div', 'linea'), t = el('div', '', 'Entre efectivo y bancos'); t.append(el('small', '', e.debia === null ? `Porque ${e.porque}` : 'Sin el cambio que no se toca ni lo que siga en las máquinas')); l.append(t, el('span', e.debia === null ? 'duda' : 'cuanto', e.debia === null ? 'no lo sé' : euros(e.debia)));
+  return [el('h3', '', 'Se supone que te tiene que quedar'), l, el('p', 'pregunta', '¿Cuánto te queda de verdad?')];
+}
+// La cuenta de siempre al acabar: lo que hay, lo que se espera vender y lo que hay que pagar.
+function cuentaDeSiempre(f) {
+  const c = cuentaFinal(ctx.d, ctx.r); if (!c) return [];
+  return [el('h3', '', `Para la saca del ${corta(c.pago)}`), f('Hay que pagar', c.total), ...(c.antes ? [f('Otros pagos antes de ese día', c.antes)] : []), f('Tenemos, con bancos y máquinas', c.hay), f('Se espera hasta entonces', c.espera), el('p', `cuadra${c.normal > 0 ? '' : ' bien'}`, dicePedir(c.normal)), ...(c.poco !== c.normal ? [el('p', 'nota', `Si se vende poco: ${dicePedir(c.poco).toLowerCase()}`)] : [])];
+}
+// Debajo de cada arqueo: si está todo, y cuánto hay en cada sitio.
+function detalleArqueo(x, vale) {
+  const d = el('div', 'corte'), f = (t, i) => { const l = el('div', 'linea'); l.append(el('div', '', t), el('span', '', euros(i))); return l; };
+  for (const c of x.cuadra ?? []) d.append(el('p', `cuadra${c.habia === c.debia ? ' bien' : ''}`, diceCuadra(c)));
+  if (x.sitios) d.append(...Object.entries(SITIOS).map(([k, t]) => f(t, x.sitios[k])));
+  d.append(...(x.huchas ?? []).map((h) => f(h.junto ? h.maquina : `Dentro de ${h.maquina}`, h.importe)), ...(x.bancos ?? []).map((b) => f(b.texto, b.importe)), ...(vale ? cuentaDeSiempre(f) : []));
+  return d;
+}
+
+// ---- El corte cero: al pagar la saca, todo lo que ha quedado y dónde. Vale también como recuento, y da la saca por pagada.
+const NOTA0 = { casa: 'Todo lo que haya quedado en casa. Aquí va también lo que ya hayáis recogido de las máquinas.', estanco: 'Lo que haya quedado en la tienda, sin contar el cambio.', usa: 'Las monedas y billetes que quedan del cambio, sin los cajones.', queda: 'Lo que se deja siempre en los cajones para empezar.' };
+function pintarCorte(x, antes, cuadra, tarde) {
+  const d = el('div', 'corte'), bloque = (titulo, total, ls) => {
+    const h = el('h4', 'linea'); h.append(el('span', '', titulo), el('span', total == null ? 'duda' : '', total == null ? 'falta algo' : euros(total)));
+    d.append(h, ...ls.map((l) => { const f = el('div', 'linea'), t = el('div'); t.append(el('div', '', l.texto), el('small', '', l.estado)); f.append(t, el('span', l.importe == null ? 'duda' : '', l.importe == null ? 'falta' : euros(l.importe))); return f; }));
+  };
+  d.append(...(cuadra ?? []).map((c) => el('p', `cuadra${c.habia === c.debia ? ' bien' : ''}`, diceCuadra(c))));
+  if (tarde) d.append(el('p', 'nota', tarde));
+  bloque('Dinero, sin el cambio', x.totalLibre, x.libre); bloque('Cambio', x.totalCambio, x.cambio); bloque('Tabaco que queda, a precio de venta', x.totalTabaco, x.tabaco);
+  d.append(el('p', 'nota', 'El tabaco va aparte: no se suma al dinero.'));
+  const cs = antes ? contraAnterior(x, verCorte(antes, ctx.lecturas)) : [];
+  if (cs.length) d.append(el('h4', '', `Contra el corte del ${corta(antes.cuando)}`), ...cs.map((c) => { const f = el('div', 'linea'); f.append(el('div', '', c.texto), el('span', '', c.dif ? `${euros(Math.abs(c.dif))} ${c.dif > 0 ? 'más' : 'menos'}` : 'igual')); return f; }));
+  return d;
+}
+const loDebido = (r) => { const ls = r.lineas.filter((l) => l.grupo === 'pagar'); return ls.length && ls.every((l) => l.normal != null) ? r.total('pagar', 'normal') : null; };
+function corte(cont) {
+  const ya = pagadas(ctx.v), hechos = lista(ctx.v, 'corte').sort((a, b) => b.datos.cuando.localeCompare(a.datos.cuando)), con = new Set(hechos.map((c) => c.datos.saca));
+  conLista(cont, { medias: 'corte', nuevo: 'Hacer otro corte cero', items: hechos.slice(0, 4).map((c, i) => { const x = verCorte(c.datos, ctx.lecturas); return { ...c, texto: `${c.datos.saca ? `Saca del ${corta(c.datos.saca)}` : `Pagada el ${corta(c.datos.pagada)}`}: ${x.total == null ? 'falta algo' : `han quedado ${euros(x.total)}`}`, nota: `${c.quien} · pagada el ${hora(c.datos.pagada)} · contado el ${hora(c.datos.cuando)}`, detalle: pintarCorte(x, hechos.slice(i + 1).find((y) => !y.varios)?.datos, c.datos.cuadra, contadoTarde(c.datos)), botones: (corregir) => [boton('Corregir', () => corregir()), quitar(c.clave)] }; }),
+    formu: (clave, v, dejar) => {
+      const sinCorte = [...ya].filter(([f]) => !con.has(f) || f === v.saca).sort().at(-1), toca = ctx.d.saca?.pago, sabe = [v.saca, sinCorte?.[0], toca].filter(Boolean),
+        hay = [...new Set([...sabe, ...(con.has(ctx.hoy) ? [] : [ctx.hoy])])].sort(), cuando = v.cuando ?? ctx.ahora;
+      const { H, B, campos, pon } = maquinasYBancos(v, true);
+      return conDias(formulario({
+        saca: { titulo: 'El pago', texto: '¿Qué saca se ha pagado?', tipo: 'uno', ops: [['', 'Elige una'], ...hay.map((f) => [f, `La ${f === ctx.hoy ? 'de hoy,' : 'del'} ${larga(f)}`]), ['otra', 'Una que no está apuntada']], valor: v.saca ?? (clave ? 'otra' : sinCorte?.[0] ?? (toca && toca <= ctx.hoy ? toca : sabe.length || con.has(ctx.hoy) ? '' : ctx.hoy)) },
+        pagada: { texto: '¿Cuándo se pagó?', tipo: 'momento', valor: v.pagada ?? sinCorte?.[1] ?? '', nota: 'Desde ese momento, lo que entra ya es para la siguiente.' },
+        cuando: { titulo: 'El dinero que ha quedado', texto: '¿Cuándo se ha contado?', tipo: 'momento', valor: cuando, nota: 'Lo mejor es nada más pagar. Si se hace más tarde, también vale.' },
+        cajas: { texto: '¿Qué cajas están dentro de lo contado?', tipo: 'uno', ops: ops(cuando), valor: estaba(v), nota: 'Si en un sitio no ha quedado nada, pon 0.' },
+        vendido: VENDIDO(v),
+        ...(clave ? {} : { supone: { dices: tieneQueQuedar } }),
+        ...Object.fromEntries(Object.entries(QUEDA).map(([k, texto]) => [k, { texto, tipo: 'euros', valor: v.sitios?.[k], nota: NOTA0[k], contar: true, cuenta: v.cuenta?.[k] }])),
+        ...campos({ hucha: 'Las huchas, sin recoger', banco: 'Los bancos, después de pagar', ojoHucha: 'Si se ha recogido después, pon lo que quede de verdad.', ojoBanco: 'Si es de antes de pagar, mira el de ahora en el banco.' }),
+      }, (x, cuenta) => {
+        if (!x.saca) return 'Di qué saca se ha pagado';
+        if (!x.pagada) return 'Pon cuándo se pagó';
+        if (x.pagada > ctx.ahora) return 'El momento del pago todavía no ha llegado';
+        const saca = x.saca === 'otra' ? null : x.saca; if (saca && hechos.some((c) => c.clave !== clave && c.datos.saca === saca)) return 'Esa saca ya tiene su corte cero. Corrige ese';
+        const { fallo, datos } = contado(x, QUEDA); if (fallo) return fallo;
+        if (x.cuando < x.pagada) return 'El dinero hay que contarlo después de pagar. Mira las dos horas';
+        const nuevo = { saca, pagada: x.pagada, ...datos, huchas: pon(H, 'maquina', 'h', x), bancos: pon(B, 'texto', 'b', x), ...conCuenta(cuenta, H) }, c = clave ? recuadra(v, nuevo) : cuadraTrasPagar(ctx.d, ctx.r, nuevo),
+          debia = clave ? v.pagado : saca && ctx.d.saca?.pago === saca ? loDebido(ctx.r) : null; // lo que se ha pagado se queda con el corte: luego ya no está en la cuenta
+        return guardar([[clave ?? nuevaClave('corte'), { ...nuevo, ...(debia != null ? { pagado: debia } : {}), ...conComparacion(c, clave, v, true) }]]);
+      }, { dejar, boton: 'Guardar el corte cero', ...(clave ? {} : { medias: 'corte' }) }));
+    } });
+  cont.append(el('p', 'nota', 'Una hucha o un banco en blanco cuenta como dato que falta. El tabaco sale solo de los archivos de ese día: el listado de productos y el informe de valor de las máquinas.'));
 }
 
 const cambio = (cont) => cont.append(formulario({ importe: { texto: 'Cambio que no se toca', tipo: 'euros', valor: dato(ctx.v, 'cambio')?.importe, nota: 'Lo que se deja siempre en los cajones para dar cambio. Sin los tubos de las máquinas. Se quita del recuento solo si se contó.' } },
@@ -154,8 +299,8 @@ const cambio = (cont) => cont.append(formulario({ importe: { texto: 'Cambio que 
 
 // ---- Fiestas que no son nacionales. Esos días la tienda está cerrada y no entran en la media (S14).
 const fiestas = (cont) => {
-  cont.append(el('p', 'nota', 'Las nacionales y el Viernes Santo ya están puestos. Aquí van las de la comunidad y las del pueblo. Las máquinas venden también esos días.'));
-  conLista(cont, { nuevo: 'Añadir otra', items: lista(ctx.v, 'fiesta').map((x) => ({ ...x, dia: x.clave.split('|')[1] })).sort((a, b) => b.dia.localeCompare(a.dia)).slice(0, 20).map((x) => ({ ...x, texto: `${larga(x.dia)}${x.dia.slice(0, 4) === ctx.hoy.slice(0, 4) ? '' : ` de ${x.dia.slice(0, 4)}`}`, nota: x.datos.nombre, botones: () => [quitar(x.clave)] })),
+  cont.append(el('p', 'nota', 'Las nacionales y el Viernes Santo ya están puestos. Las de la comunidad y las del pueblo vienen en el calendario; si falta alguna, añádela aquí. Las máquinas venden también esos días.'));
+  conLista(cont, { nuevo: 'Añadir otra', items: lista(ctx.v, 'fiesta').map((x) => ({ ...x, dia: x.clave.split('|')[1] })).sort((a, b) => b.dia.localeCompare(a.dia)).slice(0, 20).map((x) => ({ ...x, texto: `${larga(x.dia)}${x.dia.slice(0, 4) === ctx.hoy.slice(0, 4) ? '' : ` de ${x.dia.slice(0, 4)}`}`, nota: x.datos.abre ? `${x.datos.nombre}. Ese día abrís` : x.datos.calendario ? `${x.datos.nombre}, del calendario` : x.datos.nombre, botones: () => [x.datos.calendario && !x.datos.abre ? boton('Ese día abrimos', () => guardar([[x.clave, { nombre: x.datos.nombre, abre: true }]])) : quitar(x.clave)] })),
     formu: (_, v, dejar) => formulario({ dia: { texto: '¿Qué día?', tipo: 'dia' }, nombre: { texto: '¿Qué fiesta es?', valor: '' } }, (x) => (!x.dia ? 'Pon el día' : festivo(x.dia) ? 'Ese día ya está puesto: es fiesta nacional' : guardar([[`fiesta|${x.dia}`, { nombre: x.nombre || 'Fiesta' }]])), { dejar }).f });
 };
 
@@ -260,15 +405,21 @@ function pagos(cont) {
 }
 
 // ---- Dinero que entra o cambia de sitio
-const QUE = [['alBanco', 'Efectivo que se lleva al banco'], ['delBanco', 'Efectivo que se saca del banco'], ['entra', 'Dinero que entra y no es una venta']];
+const QUE = [['recojo', 'Recogida de una máquina'], ['aCasa', 'Dinero que se lleva del estanco a casa'], ['aEstanco', 'Dinero que se lleva de casa al estanco'], ['alBanco', 'Efectivo que se lleva al banco'], ['delBanco', 'Efectivo que se saca del banco'], ['entra', 'Dinero que entra y no es una venta']];
 function mueve(cont) {
+  // Sin ningún archivo no se sabe cómo se llaman: se apunta de todas juntas.
+  const vistas = (ctx.d.huchas ?? []).concat(ctx.d.recogidas ?? []).filter((x) => !x.junto && !x.junta).map((x) => x.maquina), maquinas = vistas.length ? [...new Set(vistas)].sort() : [JUNTO.hucha];
+  const EFECTIVO = [['', 'No lo sé'], ['casa', 'En casa'], ['estanco', 'En el estanco']], deSitio = (x) => ['alBanco', 'delBanco', 'recojo'].includes(x.que) || (x.que === 'entra' && x.en === 'caja');
   const items = lista(ctx.v, 'mueve').filter((m) => m.datos.cuando > (ctx.d.recuento?.cuando ?? '')).sort((a, b) => b.datos.cuando.localeCompare(a.datos.cuando));
-  conLista(cont, { nuevo: 'Apuntar otro', items: items.map((m) => ({ ...m, texto: `${m.datos.que === 'entra' ? m.datos.texto : QUE.find(([k]) => k === m.datos.que)[1]}: ${euros(m.datos.importe)}`, nota: `${hora(m.datos.cuando)} · ${m.quien}`, botones: (corregir) => [boton('Corregir', () => corregir()), quitar(m.clave)] })),
+  conLista(cont, { nuevo: 'Apuntar otro', items: items.map((m) => ({ ...m, texto: `${m.datos.que === 'entra' ? m.datos.texto : m.datos.que === 'recojo' ? (m.datos.junta ? 'Recogido de las máquinas' : `Recogido de ${m.datos.maquina}`) : QUE.find(([k]) => k === m.datos.que)[1]}: ${euros(m.datos.importe)}`, nota: `${hora(m.datos.cuando)} · ${m.quien}`, botones: (corregir) => [boton('Corregir', () => corregir()), quitar(m.clave)] })),
     formu: (clave, v, dejar) => formulario({
-      que: { texto: '¿Qué ha pasado?', tipo: 'uno', ops: QUE, valor: v.que ?? 'alBanco' }, texto: { texto: '¿Qué es?', valor: v.texto, si: (x) => x.que === 'entra', nota: 'Por ejemplo, un préstamo. Las ventas y las recogidas de las máquinas no se apuntan aquí: vienen en los archivos.' },
+      que: { texto: '¿Qué ha pasado?', tipo: 'uno', ops: QUE, valor: v.que ?? 'aCasa', nota: 'De casa al estanco, o al revés, no cambia cuánto dinero hay: solo dónde está.' }, texto: { texto: '¿Qué es?', valor: v.texto, si: (x) => x.que === 'entra', nota: 'Por ejemplo, un préstamo. Las ventas no se apuntan aquí: vienen en los archivos.' },
+      maquina: { texto: '¿De qué máquina?', tipo: 'uno', ops: [...(maquinas.length > 1 ? [['', 'Elige una']] : []), ...[...new Set([...maquinas, ...(v.maquina ? [v.maquina] : [])])].map((m) => [m, m])], valor: v.maquina ?? (maquinas.length > 1 ? '' : maquinas[0]), si: (x) => x.que === 'recojo' },
       importe: { texto: 'Importe', tipo: 'euros', valor: v.importe }, cuando: { texto: '¿Cuándo?', tipo: 'momento', valor: v.cuando ?? ctx.ahora }, en: { texto: '¿Dónde ha entrado?', tipo: 'uno', ops: [['caja', 'En efectivo'], ['banco', 'En el banco']], valor: v.en ?? 'caja', si: (x) => x.que === 'entra' },
+      sitio: { texto: '¿En casa o en el estanco?', tipo: 'uno', ops: EFECTIVO, valor: v.sitio ?? '', si: deSitio },
+      queda: { texto: '¿Queda dinero dentro de la máquina?', tipo: 'uno', ops: [['', 'Elige una'], ['no', 'No, la he vaciado'], ['si', 'Sí, solo he cogido una parte']], valor: v.queda ?? '', nota: 'Sin contar los tubos del cambio. Cuando llegue el archivo de recaudaciones, vale el archivo.', si: (x) => x.que === 'recojo' },
       ya: { texto: 'Ya ha llegado: no es una promesa', tipo: 'si', valor: !!clave && v.que === 'entra', si: (x) => x.que === 'entra' },
-    }, ({ ya, ...x }) => (x.importe == null ? 'Pon el importe' : !x.cuando ? 'Pon cuándo' : x.cuando > ctx.ahora ? 'Ese momento todavía no ha llegado' : x.que === 'entra' && !x.texto ? 'Pon qué es' : x.que === 'entra' && !ya ? 'Marca que ya ha llegado. Si todavía no lo tenéis, no lo apuntes' : guardar([[clave ?? nuevaClave('mueve'), x]])), { dejar }).f });
+    }, ({ ya, ...x }) => (x.importe == null ? 'Pon el importe' : !x.cuando ? 'Pon cuándo' : x.cuando > ctx.ahora ? 'Ese momento todavía no ha llegado' : x.que === 'recojo' && !x.maquina ? 'Di de qué máquina' : x.que === 'recojo' && !x.queda ? 'Di si queda dinero dentro' : x.que === 'entra' && !x.texto ? 'Pon qué es' : x.que === 'entra' && !ya ? 'Marca que ya ha llegado. Si todavía no lo tenéis, no lo apuntes' : guardar([[clave ?? nuevaClave('mueve'), x.que === 'recojo' ? { ...x, ...(x.maquina === JUNTO.hucha ? { junta: true } : {}) } : (({ maquina, queda, ...y }) => y)(x)]])), { dejar }).f });
 }
 
 // ---- Entradas y salidas de la caja que el concepto no explica (S7, S13), y lo que se recuerda de cada concepto (S15)
@@ -303,18 +454,29 @@ function ingresos(cont) {
   }
 }
 
+// ---- Bizum que no son de una venta (S24). Nunca se pregunta: solo se puede decir.
+function bizums(cont) {
+  const ul = el('ul', 'puestos'); cont.append(el('p', 'nota', 'Un Bizum de una venta está apuntado en la caja, pero el dinero está en el banco. Por eso se quita de la caja hasta que la cuentas. Si uno no es de una venta, dilo y no se quita.'), ul);
+  for (const x of [...ctx.d.bizums].sort((a, b) => b.dia.localeCompare(a.dia))) {
+    const li = el('li'), bs = el('div', 'botones'); bs.append(boton(x.fuera ? 'Sí era una venta' : 'No es una venta', () => guardar([[x.clave, { clase: x.fuera ? 'venta' : 'fuera' }]]), 'corto'));
+    li.append(el('b', '', `${larga(x.dia)}: ${euros(x.importe)}`), el('small', '', x.fuera ? 'no es una venta: no se quita de la caja' : 'cuenta como una venta'), bs); ul.append(li);
+  }
+}
+
 // ---- Las filas de la sección. `falta` sale en rojo.
 function filas() {
-  const { v, d, r } = ctx, F = [], falla = (re) => r.incompleta.some((t) => re.test(t)), s = lista(v, 'saca').filter((x) => !x.datos.pagada).sort((a, b) => a.datos.pago.localeCompare(b.datos.pago))[0]?.datos;
+  const { v, d, r } = ctx, F = [], falla = (re) => r.incompleta.some((t) => re.test(t)), ya = pagadas(v), s = lista(v, 'saca').filter((x) => !ya.has(x.datos.pago)).sort((a, b) => a.datos.pago.localeCompare(b.datos.pago))[0]?.datos;
   const pon = (id, titulo, montar, texto, falta = false) => F.push({ id, titulo, montar, texto, falta });
   const E = d.saca?.excel && d.saca, tE = E && (E.oficial?.importe ?? E.lineas.reduce((q, l) => (q === null || l.importe == null ? null : q + l.importe), 0)), dudaE = falla(/^Cuánto es la saca/);
   if (E) pon('saca', 'La saca', saca, `${larga(E.pago)}${dudaE || tE == null ? ', sin cerrar' : `, ${euros(tE)}`}, del Excel`, dudaE || tE == null);
   else pon('saca', 'La saca', saca, !s ? 'falta' : `${larga(s.pago)}${importeSaca(s) == null ? ', falta el importe' : `, ${euros(importeSaca(s))}`}`, !s || importeSaca(s) == null);
-  pon('recuento', 'Recuento de todo el efectivo', recuento, falla(/^Un recuento después/) ? 'falta uno después de pagar' : !d.recuento ? 'falta' : d.recuento.importe == null ? `falta ${d.recuento.sinSaber?.toLowerCase() ?? ''}` : `${corta(d.recuento.cuando)}, ${euros(d.recuento.importe)}${d.recuento.excel ? ', del Excel' : ''}`, d.recuento?.importe == null || falla(/^(Un recuento después|Cuánto marcaba)/));
+  const c0 = lista(v, 'corte').sort((a, b) => b.datos.cuando.localeCompare(a.datos.cuando))[0]?.datos, sinC0 = falla(/^El corte cero/);
+  pon('corte', 'Corte cero', corte, sinC0 ? 'falta' : c0 ? `el del ${corta(c0.cuando)}` : 'al pagar la saca', sinC0);
+  pon('recuento', 'Arqueo: contar el dinero', recuento, sinC0 ? 'sirve el corte cero' : !d.recuento ? 'falta' : d.recuento.importe == null ? `falta ${d.recuento.sinSaber?.toLowerCase() ?? ''}` : `${corta(d.recuento.cuando)}, ${euros(d.recuento.importe)}${d.recuento.excel ? ', del Excel' : d.recuento.pagada ? ', del corte cero' : ''}`, d.recuento?.importe == null || falla(/^Cuánto marcaba/));
   pon('cambio', 'Cambio que no se toca', cambio, d.cambio ? `${euros(d.cambio.importe)}${d.cambio.excel ? ', del Excel' : ''}` : 'falta', !d.cambio);
   const ft = falla(/^Previsión de (la tienda|ventas)/);
   pon('tienda', 'Previsión de la tienda', prevision('tienda'), ft ? 'falta' : d.saca ? 'puesta' : 'después de la saca', ft && Boolean(d.saca));
-  for (const h of d.huchas ?? []) if (d.saca && diasEntre(h.cuando, d.saca.pago) > 1) { const rec = dato(v, `recoge|${h.maquina}`)?.dia, f = r.incompleta.some((t) => t.startsWith(`Previsión de ${h.maquina} del`)); pon(`maquina ${h.maquina}`, `Previsión de ${h.maquina}`, prevision(h.maquina), f ? 'falta' : rec ? `se recoge el ${corta(rec)}` : 'sin día de recogida', f); }
+  for (const h of d.huchas ?? []) if (d.saca && !h.junto && diasEntre(h.cuando, d.saca.pago) > 1) { const rec = dato(v, `recoge|${h.maquina}`)?.dia, f = r.incompleta.some((t) => t.startsWith(`Previsión de ${h.maquina} del`)); pon(`maquina ${h.maquina}`, `Previsión de ${h.maquina}`, prevision(h.maquina), f ? 'falta' : rec ? `se recoge el ${corta(rec)}` : 'sin día de recogida', f); }
   if (ctx.lecturas.some((l) => l.tipo === 'cierre' || l.tipo === 'ventas')) pon('media', 'Media de tus ventas', media, 'media, no motor');
   const pend = d.pagos.filter((p) => !p.pagado), sinF = pend.filter((p) => !p.vence).length;
   pon('pagos', 'Otros pagos', pagos, !pend.length ? 'ninguno' : sinF ? `${pend.length}, ${sinF} sin fecha` : `${pend.length}`, sinF > 0);
@@ -322,6 +484,8 @@ function filas() {
   const mov = porExplicar(), sin = mov.filter((m) => !m.clase).length, ing = d.ingresados ?? [], duda = ing.filter((x) => !x.de).length;
   if (mov.length || recordados().length) pon('salidas', 'Entradas y salidas de la caja', salidas, sin ? `${sin} sin explicar` : mov.length ? 'explicadas' : '', sin > 0);
   if (ing.length) pon('ingresos', 'Ingresos en el banco', ingresos, duda ? `${duda} sin decir` : `${ing.length}`, duda > 0);
+  const bz = d.bizums ?? [], noVenta = bz.filter((x) => x.fuera).length;
+  if (bz.length) pon('bizum', 'Bizum recibidos', bizums, noVenta ? `${noVenta} no ${noVenta === 1 ? 'es una venta' : 'son ventas'}` : `${bz.length}`);
   const prox = lista(v, 'fiesta').map((x) => x.clave.split('|')[1]).filter((f) => f >= ctx.hoy).sort()[0];
   pon('fiestas', 'Fiestas locales', fiestas, prox ? `la próxima, ${larga(prox)}` : '');
   return F;
@@ -330,8 +494,7 @@ function filas() {
 // Pinta la lista. Un formulario abierto no se toca, para no borrar lo que se está escribiendo.
 export function pintarMano(nuevo) {
   ctx = nuevo;
-  const sitio = document.getElementById('filasMano'), hay = filas(), q = document.getElementById('quienMano');
-  if (document.activeElement !== q && !q.value) q.value = ctx.quien;
+  const sitio = document.getElementById('filasMano'), hay = filas();
   for (const [id, f] of montadas) if (!hay.some((x) => x.id === id)) { f.caja.remove(); montadas.delete(id); }
   for (const x of hay) {
     let f = montadas.get(x.id);
@@ -339,7 +502,7 @@ export function pintarMano(nuevo) {
       const caja = el('details', 'fila'), s = el('summary', 'linea'), dentro = el('div', 'cuerpo'); f = { caja, texto: el('span') };
       s.append(el('span', '', x.titulo), f.texto); caja.append(s, dentro);
       f.montar = () => { dentro.replaceChildren(); x.montar(dentro); };
-      caja.addEventListener('toggle', () => { if (!caja.open) { dentro.replaceChildren(); return; } decir(''); f.montar(); for (const o of montadas.values()) if (o !== f) o.caja.open = false; });
+      caja.addEventListener('toggle', () => { if (!caja.open) { dentro.replaceChildren(); pintarMedias(); return; } decir(''); f.montar(); for (const o of montadas.values()) if (o !== f) o.caja.open = false; });
       montadas.set(x.id, f);
     }
     f.falta = x.falta; f.texto.textContent = x.texto; f.texto.className = x.falta ? 'duda' : 'nota'; sitio.append(f.caja);
@@ -355,4 +518,6 @@ export function abrirLoQueFalta() {
   (document.getElementById('quienMano').value ? f.caja : document.getElementById('detalleMano')).scrollIntoView({ block: 'start' });
   return true;
 }
-export function olvidarMano() { ctx = null; montadas.clear(); abiertas.clear(); document.getElementById('filasMano').replaceChildren(); document.getElementById('quienMano').value = ''; document.getElementById('resumenMano').textContent = ''; decir(''); }
+// Abre una fila por su nombre. Devuelve la fila, o nada si no está.
+export function abrirFila(id) { const f = montadas.get(id); if (!f) return null; document.getElementById('detalleMano').open = true; if (f.caja.open && tocaPoner(id)) f.montar(); f.caja.open = true; return f.caja; }
+export function olvidarMano() { ctx = null; olvidarMedias(); montadas.clear(); abiertas.clear(); document.getElementById('filasMano').replaceChildren(); document.getElementById('resumenMano').textContent = ''; decir(''); }
