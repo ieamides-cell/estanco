@@ -27,7 +27,7 @@ import { personas } from './personas.js';
 import { PROGRAMA, pintarVersion, vigilarVersion, ponerNueva } from './version.js';
 import { pintarAgenda, olvidarAgenda, prepararAgenda, mirarSuper } from './agenda.js';
 import { leerArchivos, faltan, aLocal } from './archivos.js';
-import { juntarTodo, actualDe, repartirAvisos } from './actuales.js';
+import { juntarTodo, actualDe, conNuevos, repartirAvisos } from './actuales.js';
 import { mirarCarpeta, pintarCarpeta, prepararCarpeta, olvidarCarpeta, diceActualizar, estadoCarpeta, hayCarpeta, faltaPermiso, loLeido } from './carpeta.js';
 import * as almacen from './almacen.js';
 import * as puerta from './puerta.js';
@@ -302,10 +302,7 @@ async function unaVuelta(pidiendo) {
   if (entran.length) { const fotos = new Set(entran.filter((x) => x.tipo === 'existencias').map((x) => x.clave)); mia.lecturas = [...(mia.lecturas ?? []).filter((x) => !fotos.has(x.clave)), ...entran]; await guardarMia(); if (maestra !== m || !mia) return; await pintar(); if (!libros.length) ponerAlDia(); }
   // De los de antes se guarda uno: los Excel antiguos siguen en su carpeta.
   const otros = libros.filter((l) => !lecturas().some((x) => x.id === l.id));
-  for (const l of otros) {
-    const mios = (mia.lecturas ??= []).filter((x) => x.tipo === 'actuales').sort((a, b) => a.leido.localeCompare(b.leido)).slice(0, -1);
-    mia.lecturas = [...mia.lecturas.filter((x) => !mios.includes(x)), l];
-  }
+  for (const l of otros) mia.lecturas = conNuevos(mia.lecturas ?? [], l);
   if (otros.length) { await guardarMia(); await pintar(); return true; }
   pintarCarpeta(actualDe(lecturas()), datos()?.excel); ponerBoton();
 }

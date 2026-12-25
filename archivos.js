@@ -325,7 +325,7 @@ export function componer(base, lecturas, ahora) {
   }
   // Un recibo pendiente completado a mano (fecha y con qué se paga) deja de salir sin fecha.
   const cuantos = {}, puestos = new Set((base.pagos ?? []).map((p) => p.recibo).filter(Boolean)), enBanco = new Set();
-  const recibos = de('pendientes').flatMap((l) => l.datos.recibos).map((r) => { const k = `${r.dia} ${r.importe}`; cuantos[k] = (cuantos[k] ?? 0) + 1; return { texto: `Recibo pendiente en el banco desde el ${corta(r.dia)}`, importe: r.importe, vence: null, recibo: claveRecibo({ ...r, n: cuantos[k] }) }; });
+  const recibos = de('pendientes').flatMap((l) => l.datos.recibos).map((r) => { const k = `${r.dia} ${r.importe}`; cuantos[k] = (cuantos[k] ?? 0) + 1; return { texto: `Recibo pendiente en el banco desde el ${corta(r.dia)}`, importe: r.importe, vence: null, recibo: claveRecibo({ ...r, n: cuantos[k] }), ...(r.texto ? { banco: r.texto } : {}) }; });
   for (const r of recibos) enBanco.add(r.recibo);
   if (de('pendientes').length) for (const p of base.pagos ?? []) if (p.recibo && !p.pagado && !enBanco.has(p.recibo)) avisos.push(`${p.texto}: ya no sale entre los recibos pendientes del banco. Mira si está pagado`);
   // Una recogida prevista a mano deja de estarlo cuando llega la de verdad de ese día.
@@ -341,7 +341,7 @@ export function componer(base, lecturas, ahora) {
     if (!son.length && de('recogidas').some((l) => l.cuando > p.cuando && l.clave.split('|')[2] >= dia(p.cuando))) avisos.push(`${nota} y el archivo de recaudaciones de después no lo trae. Mira si está bien`);
   }
   return { ...base, ahora, desde: desdeCuando, turnos, avisos, movs, ingresados, huchas: val?.datos.huchas.map((h) => ({ ...h, cuando: val.cuando })), bancos: bancos.length ? bancos : undefined, bizum, bizums: bizums.filter((x) => x.dia >= dia(desdeCuando)),
-    recogidas: [...previstas, ...hechas.values()], pagos: [...pagos, ...recibos.filter((r) => !puestos.has(r.recibo))] };
+    recogidas: [...previstas, ...hechas.values()], pagos: [...pagos.map((p) => { const r = p.recibo && recibos.find((x) => x.recibo === p.recibo); return r?.banco ? { ...p, banco: r.banco } : p; }), ...recibos.filter((r) => !puestos.has(r.recibo))] };
 }
 
 // Qué falta de los de cada mañana. `cuenta`: cambian la cuenta de la saca. `resto`: no la cambian.

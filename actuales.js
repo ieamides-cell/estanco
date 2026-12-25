@@ -4,7 +4,7 @@ import { euros, dia, sumarDias, diasEntre, corta, aCentimos } from './dinero.js'
 import { csv, excel, plano } from './leer.js';
 import { componer, vigentes } from './archivos.js';
 import { lista, dato, prever, comoSaca, pagadas, festivo, diasPagados, preverMano } from './mano.js';
-import { sacaDeFacturas, conFacturas, conRecibos } from './logista.js';
+import { sacaDeFacturas, conFacturas, conRecibos, conCobrados } from './logista.js';
 import { conCorte } from './corte.js';
 
 export const LISTA = 'ACTUALES.csv', HOJA = 'APLICACION', LIBRO = 'LIBRO_2027.csv';
@@ -188,8 +188,9 @@ export function antes(base, { filas: todas, avisos, actual, libro }, v, ahora, l
   const suma = (ls) => ls.reduce((s, l) => (s === null || l.importe == null ? null : s + l.importe), 0), deSaca = Map.groupBy(hechos('saca'), (f) => f.dia), sacasM = lista(v, 'saca').filter((s) => !s.varios).map((s) => s.datos);
   const yaM = pagadas(v), pagadaM = (f) => yaM.has(f), pagadaE = (f) => deSaca.get(f)?.some((l) => l.estado === 'pagado'), horaPago = (ls) => ls.filter((l) => l.estado === 'pagado').map((l) => l.hora ?? '').sort().at(-1);
   const sacaE = [...deSaca].filter(([f]) => !pagadaE(f) && !pagadaM(f)).sort((a, b) => a[0].localeCompare(b[0])).map(([pago, ls]) => {
-    const oficial = ls.find((l) => /^total\b/.test(plano(l.texto)) && l.estado !== 'por confirmar'), si = ls.filter((l) => l !== oficial && !/^total\b/.test(plano(l.texto)) && l.estado !== 'por confirmar');
-    return { pago, excel: true, oficial: oficial?.importe == null ? null : { importe: oficial.importe, estado: 'total de Logista, en el Excel' }, lineas: si.map((l) => ({ texto: l.texto, importe: l.importe, estado: l.sabe || 'en el Excel' })), dudosas: ls.filter((l) => l.estado === 'por confirmar') };
+    // Dos totales distintos: no se elige. Se enseña el mayor y la cuenta queda sin cerrar, dé igual el orden en que vengan.
+    const esTotal = (l) => /^total\b/.test(plano(l.texto)), totales = ls.filter((l) => esTotal(l) && l.estado !== 'por confirmar' && l.importe != null).sort((x, y) => y.importe - x.importe), oficial = totales[0], si = ls.filter((l) => !esTotal(l) && l.estado !== 'por confirmar');
+    return { pago, excel: true, dosTotales: totales.length > 1 && totales.at(-1).importe !== oficial.importe ? [oficial, totales.at(-1)] : null, oficial: !oficial ? null : { importe: oficial.importe, estado: 'total de Logista, en el Excel' }, lineas: si.map((l) => ({ texto: l.texto, importe: l.importe, estado: l.sabe || 'en el Excel' })), dudosas: ls.filter((l) => l.estado === 'por confirmar') };
   })[0];
   const deAqui = sacasM.filter((s) => !pagadaM(s.pago) && !pagadaE(s.pago)).sort((a, b) => a.pago.localeCompare(b.pago))[0];
   let saca = deAqui && comoSaca(deAqui);
@@ -198,6 +199,7 @@ export function antes(base, { filas: todas, avisos, actual, libro }, v, ahora, l
     if (saca?.pago === sacaE.pago && e != null && m != null && e !== m) { dice.push(`La saca del ${corta(saca.pago)}: ${euros(e)} en el Excel y ${euros(m)} apuntados aquí. No elijo`); dudas.push('Cuánto es la saca'); }
     if (e != null || m == null || saca?.pago !== sacaE.pago) saca = sacaE;
     if (saca.pago < hoy) dice.push(`La saca era para el ${corta(saca.pago)} y en el Excel sigue sin pagar`);
+    if (saca === sacaE && sacaE.dosTotales) { const [x, y] = sacaE.dosTotales; dice.push(`La saca del ${corta(saca.pago)} trae dos totales en el Excel: ${x.texto}, ${euros(x.importe)}, y ${y.texto}, ${euros(y.importe)}. No elijo`); dudas.push('Cuánto es la saca'); }
     for (const l of sacaE.dudosas) aparte.push({ texto: l.texto, importe: l.importe, estado: 'por confirmar: no está sumado' });
   }
   // Las facturas de Logista ya dicen cuánto se paga y qué día: si no está apuntado en ningún sitio, sale de ellas (S34).
@@ -297,13 +299,23 @@ export function despues(d) {
     if (i >= 0 && h.cuando <= huchas[i].cuando) continue;
     huchas[i < 0 ? huchas.length : i] = h; usados.push([`hucha de ${maquina}`, h.cuando]);
   }
-  // Un recibo pendiente del banco que ya está en el Excel, con su fecha, no hace falta enseñarlo dos veces.
-  const ya = (d.pagos ?? []).filter((p) => p.vence && !p.pagado && !p.recibo).map((p) => p.importe), pagos = (d.pagos ?? []).filter((p) => { const i = p.recibo && !p.vence && !p.pagado ? ya.indexOf(p.importe) : -1; if (i >= 0) ya.splice(i, 1); return i < 0; });
+  // Un recibo pendiente del banco puede ser un pago que ya está en el Excel. Ni el importe, ni el día, ni una palabra igual lo prueban: se enseñan los dos y se dice. No resta dos veces, porque sin fecha no se resta.
+  const pagos = d.pagos ?? [], ya = pagos.filter((p) => p.vence && !p.pagado && !p.recibo), delRecibo = (p) => p.recibo.match(/(\d{4}-\d\d-\d\d)/)?.[1];
+  for (const p of pagos) {
+    const f = p.recibo && !p.vence && !p.pagado && delRecibo(p), q = f && ya.find((x) => x.importe === p.importe && cerca(x.vence, f, 5)); if (!q) continue;
+    ya.splice(ya.indexOf(q), 1); avisos.push(`${p.texto}${p.banco ? ` («${p.banco}»)` : ''} y ${q.texto} son de ${euros(p.importe)} y casi del mismo día. ${d.saca?.pago && dia(q.vence) > dia(d.saca.pago) ? `Lo apuntado es para el ${corta(q.vence)}, después de la saca: ahora no resto ninguno de los dos. Si el recibo se cobra antes` : 'Solo cuento lo apuntado. Si el recibo es otra cosa'}, falta ponerle la fecha`);
+  }
   // De qué fecha es cada número que sale del Excel, y aviso si tiene más de un día.
   const viejos = usados.filter(([, c]) => c < `${sumarDias(dia(d.ahora), -1)}T${d.ahora.slice(11)}`), son = usados.map(([, c]) => c).sort();
   // En el libro el dinero parte de un día y lo de después lo ponen los archivos: que sea de hace más de un día es lo normal.
   if (viejos.length && !d.conLibro) avisos.unshift(`Números del Excel de hace más de un día: ${viejos.map(([s, c]) => `${s}, del ${cuandoDice(c)}`).join('; ')}`);
   return { ...r, turnos, excel: { actual, desde: son[0], hasta: son.at(-1) }, avisos, dudas, pagos, bancos: bancos.length ? bancos : undefined, huchas: huchas.length ? huchas : undefined };
+}
+
+// Al entrar unos números nuevos se guarda uno de antes, y siempre los últimos Excel: si el libro se anula, tienen que estar para volver a ellos.
+export function conNuevos(lecturas, l) {
+  const mios = lecturas.filter((x) => x.tipo === 'actuales').sort((a, b) => a.leido.localeCompare(b.leido)), quedan = new Set([mios.at(-1), l.datos.libro ? mios.findLast((x) => !x.datos.libro) : null]);
+  return [...lecturas.filter((x) => x.tipo !== 'actuales' || quedan.has(x)), l];
 }
 
 // Todo junto: lo puesto a mano, los Excel buenos y los archivos de la mañana.
@@ -333,9 +345,9 @@ export function juntarTodo(base, lecturas, v, ahora) {
   if (!l) {
     const { saca, avisos, dudas, deFacturas, supuesta } = conFacturas(base.saca, sacaDeFacturas(ls, { pagadas: [...diasPagados(v), base.pagada], hoy, v, cerrados: base.ajustes.cerrado }), hoy);
     const b = { ...base, saca, ...(supuesta ? { pagada: [base.pagada, `${supuesta}T23:59`].filter(Boolean).sort().at(-1) } : {}), avisosMano: [...(base.avisosMano ?? []), ...avisos], dudas: [...(base.dudas ?? []), ...dudas], ...(deFacturas ? { prevision: preverMano(base, v, hoy, saca) } : {}) };
-    return conCorte(conRecibos(componer(b, lecturas, ahora), lecturas, ls), v);
+    return conCorte(conCobrados(conRecibos(componer(b, lecturas, ahora), lecturas, ls), lecturas), v);
   }
   const maquinas = ls.flatMap((x) => (x.tipo === 'valor' ? x.datos.huchas : x.tipo === 'recogidas' ? x.datos.hechas : [])).map((x) => x.maquina);
-  const d = conCorte(trasPagar(conRecibos(despues(componer(antes({ ...base, maquinas: [...new Set(maquinas)] }, l.datos, v, ahora, ls), lecturas, ahora)), lecturas, ls)), v);
+  const d = conCorte(trasPagar(conCobrados(conRecibos(despues(componer(antes({ ...base, maquinas: [...new Set(maquinas)] }, l.datos, v, ahora, ls), lecturas, ahora)), lecturas, ls), lecturas)), v);
   return l.datos.libro ? conLibro(d) : d;
 }

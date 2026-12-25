@@ -60,7 +60,7 @@ function recargas(ls, { llego, pago, hoy, abre }) {
     if (sale < llego || sale >= pago || hay.has(w)) continue; for (let i = 0; i < 6; i += 1) if (abre(sumarDias(w, i))) dias.push(sumarDias(w, i));
   }
   const conocidos = [...de].filter(([f]) => f <= hoy).sort().slice(-24).map(([, i]) => i), semanas = fs.filter((f) => f.desde).slice(-4), media = conocidos.length ? suma(conocidos) / conocidos.length : semanas.length ? suma(semanas.map((f) => f.importe)) / (6 * semanas.length) : null;
-  const vistos = dias.filter((f) => de.has(f) && f <= hoy), resto = dias.filter((f) => !vistos.includes(f)), facturado = suma(suyas.map((f) => f.importe)); if (resto.length && media === null) return { importe: null, facturado, estado: '' };
+  const vistos = dias.filter((f) => de.has(f) && f <= hoy), resto = dias.filter((f) => !vistos.includes(f)), facturado = suma(suyas.map((f) => f.importe)); if (resto.length && media === null) return { importe: null, facturado, estado: facturado ? `Logista ya ha facturado ${euros(facturado)} y falta saber el resto` : '' };
   const trozos = [suyas.length && (suyas.length === 1 ? 'una factura' : `${suyas.length} facturas`), vistos.length && `lo vendido ${vistos.length === 1 ? `el ${corta(vistos[0])}` : `del ${corta(vistos[0])} al ${corta(vistos.at(-1))}`}, según Strator`, resto.length && `${resto.length === 1 ? 'un día' : `${resto.length} días`} a la media`].filter(Boolean);
   return { importe: facturado + suma(vistos.map((f) => de.get(f))) + Math.round((media ?? 0) * resto.length), facturado, estado: `estimada${trozos.length ? `: ${trozos.join(' y ')}` : ''}` };
 }
@@ -76,9 +76,9 @@ export function sacaDeFacturas(ls, { pagadas = [], hoy, v, cerrados = [] }) {
   const supuesta = P ? quedan.filter(llegoOtra).at(-1)?.pago ?? null : null, n = s.fs.length, r = recargas(ls, { llego: s.llego, pago: s.pago, hoy, abre }), otros = fs.filter((f) => f.que === 'otros' && f.importe && f.emision >= s.llego && f.emision < s.pago), total = suma(otros.map((f) => f.importe));
   // Lo que puede faltar: una factura que no se ha sabido leer, o un pedido que se queda en mucho menos que los demás.
   const buenas = new Set(fs.map((f) => f.numero)), falta = ls.filter((l) => l.tipo === 'factura_mal' && !buenas.has(l.datos.numero) && l.datos.emision >= s.llego && l.datos.emision < s.pago).map((l) => `No he sabido leer la factura ${l.datos.numero} de Logista, del ${corta(l.datos.emision)}. La saca del ${corta(s.pago)} puede ser más`);
-  const demas = sacas.filter((x) => x !== s).map((x) => x.total).sort((a, b) => a - b), corto = demas.length > 0 && s.total < 0.4 * demas[demas.length >> 1];
+  const sinLeer = [...falta], demas = sacas.filter((x) => x !== s).map((x) => x.total).sort((a, b) => a - b), corto = demas.length > 0 && s.total < 0.4 * demas[demas.length >> 1];
   if (corto) falta.push(`Las facturas de la saca del ${corta(s.pago)} suman ${euros(s.total)}, mucho menos que las demás. Seguramente falta alguna por bajar`);
-  return { pago: s.pago, facturas: true, oficial: null, ...(supuesta ? { supuesta } : {}), falta, facturado: r.facturado, lineas: [{ texto: 'Pedido a Logista', importe: s.total, estado: `${n === 1 ? 'una factura' : `${n} facturas`} de Logista${s.hasta === s.pago ? '' : `, que vencen del ${corta(s.pago)} al ${corta(s.hasta)}`}` },
+  return { pago: s.pago, facturas: true, oficial: null, ...(supuesta ? { supuesta } : {}), falta, sinLeer, facturado: r.facturado, lineas: [{ texto: 'Pedido a Logista', importe: s.total, estado: `${n === 1 ? 'una factura' : `${n} facturas`} de Logista${s.hasta === s.pago ? '' : `, que vencen del ${corta(s.pago)} al ${corta(s.hasta)}`}` },
     { texto: 'Recargas cobradas para Logista', importe: r.importe, estado: r.estado },
     ...(otros.length ? [{ texto: total < 0 ? 'Abonos de Logista' : 'Otros cargos de Logista', importe: total, estado: otros.length === 1 ? 'una factura' : `${otros.length} facturas` }] : [])] };
 }
@@ -87,7 +87,8 @@ export function sacaDeFacturas(ls, { pagadas = [], hoy, v, cerrados = [] }) {
 // `supuesta`: la que se da por pagada porque ya ha llegado la siguiente; falta contar el dinero después.
 export function conFacturas(saca, F, hoy) {
   const avisos = [], dudas = []; if (!F) return { saca, avisos, dudas };
-  const suya = () => { avisos.push(...F.falta); if (F.falta.length) dudas.push('Cuánto es la saca'); }, sale = (x, mas = {}) => ({ saca: x, avisos, dudas, ...mas }), dif = saca && diasEntre(F.pago, saca.pago);
+  // Una factura sin leer no se sabe cuánto suma: aunque el pedido ya esté puesto, la saca no se da por cerrada. Solo lo arregla el total de Logista.
+  const noSe = () => { if (!dudas.length) dudas.push('Cuánto es la saca'); }, duda = (ts) => { for (const t of ts) if (!avisos.includes(t)) avisos.push(t); if (ts.length) noSe(); }, suya = () => duda(F.falta), sale = (x, mas = {}) => ({ saca: x, avisos, dudas, ...mas }), dif = saca && diasEntre(F.pago, saca.pago);
   if (saca && dif > 3 && F.pago < hoy) { avisos.push(`Según las facturas de Logista había una saca para el ${corta(F.pago)} y no consta pagada. Como ya está puesta la del ${corta(saca.pago)}, cuento esa`); return sale(saca); }
   if (!saca || dif > 3) {
     if (F.supuesta) avisos.push(`La saca del ${corta(F.supuesta)} la doy por pagada, porque ya ha llegado la siguiente. Falta el corte cero: contar lo que quedó`);
@@ -98,19 +99,21 @@ export function conFacturas(saca, F, hoy) {
   if (F.pago !== saca.pago) avisos.push(`La saca está puesta para el ${corta(saca.pago)} y las facturas de Logista vencen el ${corta(F.pago)}. Mira qué día es`);
   if (saca.oficial) return sale(saca); // el total de Logista manda sobre las líneas (R4)
   if (!saca.lineas.length) { suya(); return sale({ ...saca, lineas: F.lineas }); }
+  duda(F.sinLeer);
   const es = (l, re) => re.test(plano(l.texto)), REC = /recarga|telefon/, OTRO = /abono|cargo|cajas|devol/, [m, r, o] = F.lineas, valor = (l) => l.importe ?? 0;
-  let lineas = [...saca.lineas], ped = lineas.filter((l) => es(l, /mercanc|pedido/) && !es(l, REC)), cuadra = false; if (!ped.length) ped = lineas.filter((l) => !es(l, REC) && !es(l, OTRO));
-  if (!ped.length) { avisos.push(`En la saca del ${corta(saca.pago)} no está el pedido. Las facturas de Logista suman ${euros(m.importe)}`); dudas.push('Cuánto es la saca'); return sale(saca); }
+  let lineas = [...saca.lineas], ped = lineas.filter((l) => es(l, /mercanc|pedido/) && !es(l, REC)), cuadra = false; const conNombre = ped.length > 0; if (!ped.length) ped = lineas.filter((l) => !es(l, REC) && !es(l, OTRO));
+  if (!ped.length) { avisos.push(`En la saca del ${corta(saca.pago)} no está el pedido. Las facturas de Logista suman ${euros(m.importe)}`); noSe(); return sale(saca); }
   const flojas = ped.filter((l) => l.importe == null || /\bojo\b|sin factura|estimad|previst/.test(plano(l.estado))), puesto = suma(ped.map(valor)), resto = m.importe - (puesto - suma(flojas.map(valor)));
   if (flojas.length && flojas.every((l) => l.importe != null) && puesto === m.importe) cuadra = true;
   else if (flojas.length && resto > 0 && (flojas.some((l) => l.importe == null) || resto >= 0.6 * suma(flojas.map(valor)))) { lineas = lineas.filter((l) => l === flojas[0] || !flojas.includes(l)).map((l) => (l === flojas[0] ? { ...l, importe: resto, estado: m.estado } : l)); cuadra = true; suya(); }
   // Si las facturas suman más, son dos importes para lo mismo y no se elige (S22). Si suman menos, puede que falte alguna por bajar: vale lo puesto, y se dice.
-  else if (m.importe > puesto) { avisos.push(`La saca del ${corta(saca.pago)}: está puesta en ${euros(puesto)} y las facturas de Logista suman ${euros(m.importe)}. No elijo`); dudas.push('Cuánto es la saca'); }
+  else if (m.importe > puesto) { avisos.push(`La saca del ${corta(saca.pago)}: está puesta en ${euros(puesto)} y las facturas de Logista suman ${euros(m.importe)}. No elijo`); noSe(); }
   else if (m.importe < puesto) avisos.push(`La saca del ${corta(saca.pago)}: está puesta en ${euros(puesto)} y las facturas de Logista que tengo suman ${euros(m.importe)}. Puede faltar alguna por bajar. Cuento lo puesto`);
   else cuadra = true;
   // Las recargas puestas a mano son siempre estimadas: valen mientras Logista no haya facturado más.
   const rec = lineas.filter((l) => es(l, REC));
-  if (!rec.length) { if (cuadra && r.importe) lineas.push(r); }
+  // Sin saber cuánto son, la línea entra sin importe y la cuenta queda incompleta: no saberlo no es un cero.
+  if (!rec.length) { if ((cuadra || conNombre) && r.importe !== 0) lineas.push(r); }
   else if (rec.length === 1 && rec[0].importe == null) lineas = lineas.map((l) => (l === rec[0] ? { ...l, importe: r.importe, estado: r.estado } : l));
   else if (F.facturado > suma(rec.map(valor))) { avisos.push(`Las recargas de la saca estaban puestas en ${euros(suma(rec.map(valor)))} y Logista ya ha facturado ${euros(F.facturado)}. Cuento lo de las facturas`); lineas = lineas.filter((l) => l === rec[0] || !rec.includes(l)).map((l) => (l === rec[0] ? { ...l, importe: r.importe ?? F.facturado, estado: r.estado } : l)); }
   if (cuadra && o && !lineas.some((l) => es(l, OTRO))) lineas.push(o);
@@ -125,25 +128,40 @@ export const listaFacturas = (ls) => facturas(ls).map((f) => ({ ...f, que: f.que
 const VER = 15; // días que se espera a verlas en el banco
 export function conRecibos(d, lecturas, ls) {
   const fs = facturas(ls).filter((f) => f.que === 'recibo' && f.importe); if (!fs.length) return d;
-  const cuentas = [...apuntesDe(lecturas)], movs = cuentas.flatMap(([, xs]) => xs.map((x) => ({ ...x }))).sort((a, b) => a.dia.localeCompare(b.dia)), hoy = dia(d.ahora), pagos = [...(d.pagos ?? [])], aparte = [...(d.aparte ?? [])], avisos = [], dudas = [], usado = new Set();
+  const cuentas = [...apuntesDe(lecturas)], movs = cuentas.flatMap(([cuenta, xs]) => xs.map((x) => ({ ...x, cuenta }))).sort((a, b) => a.dia.localeCompare(b.dia)), hoy = dia(d.ahora), pagos = [...(d.pagos ?? [])], aparte = [...(d.aparte ?? [])], avisos = [], dudas = [], usado = new Set();
   // Manda la cuenta en la que cobra Logista; si no se sabe cuál es, la que menos llegue. `hasta`: el último día que se ha visto de ella. `saldo`: de qué día es el saldo que se usa.
   const cobra = cuentas.filter(([, xs]) => xs.some((x) => x.clase === 'logista' && x.importe < 0)), mira = cobra.length ? cobra : cuentas, orden = (xs) => xs.filter(Boolean).sort();
   const desde = orden(mira.map(([, xs]) => xs[0].dia)).at(-1), hasta = orden(mira.map(([c, xs]) => orden([xs.at(-1).dia, ...lecturas.filter((l) => l.tipo === 'banco' && l.datos.cuenta === c).map((l) => dia(l.cuando))]).at(-1)))[0];
   const saldo = orden((d.bancos ?? []).filter((b) => b.cuando && (!mira.length || mira.some(([c]) => b.texto.includes(c)))).map((b) => dia(b.cuando)))[0];
   // El banco lo cobra el día que vence o hasta cuatro después. Si lo devuelve, vuelve a estar sin pagar.
-  const cobrado = (i, f) => { for (const clase of ['logista', 'recibo']) for (const x of movs) { if (x.ya || x.importe !== -i || x.clase !== clase || x.dia < sumarDias(f, -3) || x.dia > sumarDias(f, VER)) continue; x.ya = true; const y = movs.find((q) => !q.ya && q.clase === 'devuelto' && q.importe === i && q.dia >= x.dia && q.dia <= sumarDias(x.dia, 10)); if (!y) return true; y.ya = true; } return false; };
+  // Solo vale un cargo a nombre de Logista. Un recibo de otro con el mismo importe no prueba nada: se dice y se sigue restando.
+  const esta = (x, i, f) => !x.ya && x.importe === -i && x.dia >= sumarDias(f, -3) && x.dia <= sumarDias(f, VER);
+  const cobrado = (i, f) => { for (const x of movs) { if (x.clase !== 'logista' || !esta(x, i, f)) continue; x.ya = true; const y = movs.find((q) => !q.ya && q.clase === 'devuelto' && q.importe === i && q.cuenta === x.cuenta && q.dia >= x.dia && q.dia <= sumarDias(x.dia, 10)); if (!y) return true; y.ya = true; } return false; };
+  const parecido = (i, f) => movs.find((x) => x.clase === 'recibo' && esta(x, i, f) && mira.some(([c]) => c === x.cuenta));
   const deRecibo = (p) => p.recibo?.match(/^pago\|recibo (\d{4}-\d\d-\d\d) /)?.[1], libre = (q, f) => !usado.has(q) && !q.domiciliado && cerca(q.pagado ? dia(q.pagado) : q.vence ?? deRecibo(q) ?? '1999-01-01', f, 5);
-  const puesto = (i, f) => { const p = pagos.find((q) => q.importe === i && libre(q, f)); if (p) usado.add(p); return p; };
+  // Lo apuntado, o el recibo pendiente del banco, es esta factura solo si dice que es de Logista. «Retail» lo llevan muchas empresas: no vale. Strator solo hay uno.
+  // `seguro`: además dice cuál de las dos es. En el banco, Retail sale como «compañía de distribución integral». Si no, se unen y se avisa.
+  const deLogista = (t) => /\blogista\b|distribuci ?o?n integral/.test(plano(t)), cual = (t) => (/\bstrator\b/.test(plano(t)) ? 'Strator' : /\bretail\b/.test(plano(t)) ? 'Retail' : ''), suya = (quien) => (cual(quien) === 'Strator' ? 'Strator' : 'Retail');
+  const nombra = (q, quien) => { const t = `${q.texto} ${q.banco ?? ''}`; return (deLogista(t) || cual(t) === 'Strator') && ['', suya(quien)].includes(cual(t)); };
+  const seguro = (q, quien) => { const t = plano(`${q.texto} ${q.banco ?? ''}`); return cual(t) === suya(quien) || (suya(quien) === 'Retail' && /distribuci ?o?n integral/.test(t)); };
+  // Lo apuntado para después de la saca no puede quitar una factura de antes: ese dinero hay que tenerlo el día de la saca.
+  const paga = d.saca?.pago ? dia(d.saca.pago) : null, tarde = (q, f) => Boolean(paga && !q.pagado && q.vence && f <= paga && dia(q.vence) > paga);
+  const puesto = (i, f, quien, como) => { const p = pagos.find((q) => q.importe === i && libre(q, f) && !tarde(q, f) && nombra(q, quien)); if (!p) return false;
+    usado.add(p); if (!seguro(p, quien)) avisos.push(`${p.texto}, de ${euros(i)}: entiendo que es la factura de ${quien} que vence el ${corta(f)} y la cuento una sola vez. Si es otra cosa, dilo en el nombre`);
+    // El recibo que el banco tiene pendiente llega sin fecha y no resta: se le pone la de la factura.
+    if (p.recibo && !p.vence && !p.pagado) pagos[pagos.indexOf(p)] = { ...p, texto: `${como}, pendiente en el banco`, vence: f, con: p.con ?? 'cuenta', domiciliado: true };
+    return true; };
   for (const [, todas] of [...Map.groupBy(fs, (f) => `${f.vence}|${f.quien}`)].sort()) {
     const [{ vence, quien }] = todas, todo = suma(todas.map((f) => f.importe)); if (todo <= 0) continue;
     // Con un abono de por medio, el banco cobra lo que queda.
     const g = todas.some((f) => f.importe < 0) ? [{ ...todas[0], importe: todo, neto: true }] : todas, nombre = (f) => (f.neto ? `${quien}, facturas menos abonos del ${corta(vence)}` : `${quien}, factura del ${corta(f.emision)}${g.filter((x) => x.emision === f.emision).length > 1 ? `, ···${f.numero.slice(-3)}` : ''}`);
     let faltan = g.filter((f) => !cobrado(f.importe, vence)); if (faltan.length === g.length && g.length > 1 && cobrado(todo, vence)) continue;
-    faltan = faltan.filter((f) => { const p = puesto(f.importe, vence); if (p?.recibo && !p.vence && !p.pagado) pagos[pagos.indexOf(p)] = { ...p, texto: `${nombre(f)}, pendiente en el banco`, vence, con: p.con ?? 'cuenta', domiciliado: true }; return !p; });
-    if (faltan.length === g.length && g.length > 1 && puesto(todo, vence)) continue;
+    faltan = faltan.filter((f) => !puesto(f.importe, vence, quien, nombre(f)));
+    if (faltan.length === g.length && g.length > 1 && puesto(todo, vence, quien, `${quien}, ${g.length} facturas del ${corta(vence)}`)) continue;
     // Apuntado con su nombre y casi su día, pero con otro importe: es lo mismo, no se resta dos veces y no se elige (S22).
-    const otro = faltan.length && pagos.find((q) => libre(q, vence) && q.importe != null && plano(q.texto).includes(plano(quien).split(' ').at(-1)));
+    const otro = faltan.length && pagos.find((q) => libre(q, vence) && q.importe != null && q.importe !== suma(faltan.map((f) => f.importe)) && !faltan.some((f) => f.importe === q.importe) && plano(q.texto).includes(plano(quien).split(' ').at(-1)));
     if (otro) { usado.add(otro); const i = suma(faltan.map((f) => f.importe)); avisos.push(`${otro.texto}: está puesto en ${euros(otro.importe)} y la factura dice ${euros(i)}. No elijo`); dudas.push(`Cuánto es ${otro.texto}`); continue; }
+    const junto = faltan.length > 1 && pagos.find((q) => q.importe === suma(faltan.map((f) => f.importe)) && libre(q, vence)); let dicho = false;
     for (const f of faltan) {
       const pasa = (estado) => aparte.push({ texto: nombre(f), importe: f.importe, estado: `vencía el ${corta(vence)} y ${estado}: no está restada` });
       // De antes de lo que se sabe del banco no se dice nada. Si el banco ya llega más allá y no está, no se resta para siempre.
@@ -151,8 +169,22 @@ export function conRecibos(d, lecturas, ls) {
       if (hasta && hasta >= sumarDias(vence, VER)) { if (diasEntre(vence, hoy) <= 60) pasa('no la veo cobrada en el banco'); continue; }
       // El saldo es de después del cobro y los movimientos no llegan: ese dinero ya no está en el saldo.
       if (saldo && saldo > sumarDias(vence, 4) && (!hasta || hasta < sumarDias(vence, 4))) { pasa(`el saldo del banco es del ${corta(saldo)}, así que la doy por cobrada`); continue; }
+      const igual = pagos.find((q) => q.importe === f.importe && libre(q, vence)), otroCargo = parecido(f.importe, vence);
+      if (igual ?? (!dicho && junto)) { const q = igual || junto; dicho = true; avisos.push(`${q.texto} y ${igual ? nombre(f) : `las ${faltan.length} facturas de ${quien} del ${corta(vence)}`} tienen el mismo importe y casi la misma fecha. No sé si son lo mismo. ${tarde(q, vence) ? 'Para esta saca solo resto la factura, porque lo apuntado es para después. Si son lo mismo, quita lo apuntado' : !q.vence && !q.pagado ? 'Solo resto la factura: al recibo le falta la fecha. Si es otra cosa, pónsela' : q.con === 'aparte' ? 'Solo resto la factura: lo otro va con otro dinero. Si son lo mismo, pon «Logista» en el nombre' : q.pagado ? 'La factura sigue restando. Si es lo que ya está pagado, pon «Logista» en el nombre' : 'Resto los dos. Solo si son lo mismo, pon «Logista» en el nombre de lo apuntado'}`); }
+      if (otroCargo) avisos.push(`${nombre(f)}: el ${corta(otroCargo.dia)} el banco cobró un recibo del mismo importe, pero no pone que sea de Logista. La sigo restando`);
       pagos.push({ texto: nombre(f), importe: f.importe, vence, con: 'cuenta', domiciliado: true });
     }
   }
   return { ...d, pagos, aparte, ...(avisos.length ? { avisos: [...(d.avisos ?? []), ...avisos], dudas: [...(d.dudas ?? []), ...dudas] } : {}) };
+}
+
+// Un pago pendiente que el banco ya ha cobrado resta dos veces: en el saldo y como pendiente. Por el importe y los días no se sabe si es ese, así que no se quita: se dice.
+export function conCobrados(d, lecturas) {
+  const hoy = dia(d.ahora), avisos = [], movs = [...apuntesDe(lecturas).values()].flatMap((xs) => xs.filter((x) => x.importe < 0 && x.dia <= hoy && !xs.some((y) => y.clase === 'devuelto' && y.importe === -x.importe && y.n > x.n)));
+  for (const p of d.pagos ?? []) {
+    if (p.pagado || p.domiciliado || !p.vence || !p.importe || p.con === 'aparte') continue;
+    const i = movs.findIndex((x) => x.importe === -p.importe && x.dia >= sumarDias(dia(p.vence), -7) && x.dia <= sumarDias(dia(p.vence), VER)); if (i < 0) continue;
+    const [x] = movs.splice(i, 1); avisos.push(`${p.texto} sigue pendiente, y el ${corta(x.dia)} salieron del banco ${euros(p.importe)}, lo mismo. Si es ese pago, hay que marcarlo como pagado: ahora puede restar dos veces`);
+  }
+  return avisos.length ? { ...d, avisos: [...(d.avisos ?? []), ...avisos] } : d;
 }
