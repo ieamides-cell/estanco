@@ -12,10 +12,10 @@ const abre = (id) => { const s = $(id); if (!s || s.hidden) return null; const x
 export function ir(donde) {
   const [a, ...b] = String(donde).split(' '), turno = b.join(' ');
   if (a === 'inicio') { scrollTo({ top: 0 }); return true; }
-  if (a === 'caja') { const s = abre('formApunte'); if (s && turno && [...$('turno').options].some((o) => o.value === turno)) $('turno').value = turno; if (s) $('importe').focus({ preventScroll: true }); return !!s; }
+  if (a === 'caja') { const s = abre('formApunte'); if (s && turno && [...$('turno').options].some((o) => o.value === turno)) { $('turno').value = turno; $('turno').dataset.elegido = '1'; } if (s) $('importe').focus({ preventScroll: true }); return !!s; }
   if (a === 'ticket') return !!abre('tickets');
   if (a === 'archivos') return !!abre('entrada');
-  if (['mano', 'agenda', 'deja', 'ensayo'].includes(a)) return !!abre(a);
+  if (['mano', 'agenda', 'deja', 'ensayo', 'maquinas', 'gastos', 'libro', 'conexion', 'respaldo'].includes(a)) return !!abre(a);
   if (['corte', 'pago', 'saca', 'arqueo', 'mueve', 'bizum'].includes(a)) { if (!abre('mano')) return false; const f = abrirFila({ pago: 'pagos', arqueo: 'recuento' }[a] ?? a); if (f) f.scrollIntoView({ block: 'start' }); return true; }
   return false;
 }

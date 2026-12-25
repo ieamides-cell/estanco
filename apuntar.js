@@ -4,6 +4,7 @@ import { aCentimos, euros, corta, larga, dia, sumarDias, diasEntre } from './din
 import { dato, lista, previsto, festivo, abiertoAntes, claveConcepto, pagadas } from './mano.js';
 import { CLASES, ENTRAN, nombreClase, aLocal, vigentes } from './archivos.js';
 import { proximaEntrega } from './calendario.js';
+import { previstoDe } from './actuales.js';
 import { QUEDA, JUNTO, verCorte, contraAnterior, parada, conMovimientos, contadoTarde } from './corte.js';
 import { SITIOS, quedaDentro } from './saca.js';
 import { esperado, cuadra, trasPagar, cuadraTrasPagar, recuadra, baseDe, diceCuadra, nombrePieza, arqueos, cuentaFinal, dicePedir } from './arqueo.js';
@@ -14,6 +15,11 @@ export const el = (tag, clase, texto) => { const e = document.createElement(tag)
 const cifra = (c) => (c == null ? '' : euros(c).replace(' €', ''));
 const hora = (t) => `${corta(t)} a las ${t.slice(11, 16)}`;
 let ctx = null, n = 0;
+// La hora de ahora, no la de cuando se pintó: la pantalla puede llevar horas abierta.
+const yaSon = () => ctx.reloj?.() ?? ctx.ahora;
+// Lo raro pero posible se dice una vez. Si se guarda otra vez sin cambiarlo, vale.
+const minutos = (h) => +h.slice(0, 2) * 60 + +h.slice(3, 5), dichas = new Set(), confirma = (texto) => { if (dichas.has(texto)) return null; dichas.add(texto); return `${texto}. Si está bien, guarda otra vez`; };
+const lejos = (f, que) => (f && Math.abs(diasEntre(dia(yaSon()), dia(f))) > 90 ? confirma(`${que} es el ${larga(dia(f))} de ${f.slice(0, 4)}`) : null);
 const montadas = new Map(); // id de la fila -> { caja, texto, montar }
 
 // ---- Contar: cuántos billetes y monedas hay de cada uno, y además montones ya contados. La suma va sola a la casilla del importe.
@@ -106,7 +112,7 @@ const quitar = (clave, texto = 'Quitar') => boton(texto, (b) => { if (b.dataset.
 async function guardar(cambios) {
   const quien = document.getElementById('quienMano').value.trim();
   if (!quien) { pedirQuien('quienMano'); decir('Di aquí quién lo apunta'); return 'Falta decir arriba quién lo apunta'; }
-  await ctx.guardar(cambios, quien); quienHecho();
+  const malo = await ctx.guardar(cambios, quien); if (malo) { decir(malo); return malo; } quienHecho(); dichas.clear();
   for (const f of montadas.values()) if (f.caja.open) f.montar();
   decir('Guardado en este aparato', true);
   return null;
@@ -135,9 +141,11 @@ const ORIGEN = [['factura', 'Factura de Logista'], ['pedido', 'Pedido, sin factu
 const importeSaca = (s) => s.total ?? (s.pedido == null || s.recargas == null ? null : s.pedido + s.recargas);
 function saca(cont) {
   const ya = pagadas(ctx.v), sacas = lista(ctx.v, 'saca'), toca = proximaEntrega(ctx.lecturas, ctx.hoy, [...ya.keys(), ...sacas.map((s) => s.datos.pago)]), items = sacas.filter((s) => !ya.has(s.datos.pago)).sort((a, b) => a.datos.pago.localeCompare(b.datos.pago));
+  const F = ctx.d.saca?.facturas && ctx.d.saca;
+  if (F) cont.append(el('p', 'nota', `La del ${larga(F.pago)} sale sola de las facturas de Logista. No hace falta apuntarla.`), ...F.lineas.map((x) => el('p', 'nota importe', `${x.texto}: ${x.importe == null ? 'falta' : euros(x.importe)}${x.estado ? `, ${x.estado}` : ''}`)));
   conLista(cont, { nuevo: 'Apuntar otra saca', items: items.map((s) => ({ ...s, texto: `${larga(s.datos.pago)}: ${importeSaca(s.datos) == null ? 'falta el importe' : euros(importeSaca(s.datos))}`,
-    botones: (corregir, sitio) => [boton('Corregir', () => corregir()), boton('Ya está pagada', () => sitio.replaceChildren(formulario({ pagada: { texto: '¿Cuándo se pagó?', tipo: 'momento', valor: ctx.ahora, nota: 'Después haz el corte cero, para saber cuánto ha quedado.' } },
-      (v) => (!v.pagada ? 'Pon el día y la hora' : v.pagada > ctx.ahora ? 'Ese momento todavía no ha llegado' : guardar([[s.clave, { ...s.datos, pagada: v.pagada }]])), { boton: 'Está pagada' }).f)), quitar(s.clave)] })),
+    botones: (corregir, sitio) => [boton('Corregir', () => corregir()), boton('Ya está pagada', () => sitio.replaceChildren(formulario({ pagada: { texto: '¿Cuándo se pagó?', tipo: 'momento', valor: yaSon(), nota: 'Después haz el corte cero, para saber cuánto ha quedado.' } },
+      (v) => (!v.pagada ? 'Pon el día y la hora' : v.pagada > yaSon() ? 'Ese momento todavía no ha llegado' : guardar([[s.clave, { ...s.datos, pagada: v.pagada }]])), { boton: 'Está pagada' }).f)), quitar(s.clave)] })),
   formu: (clave, v, dejar) => formulario({
     pago: { texto: '¿Qué día se paga?', tipo: 'dia', valor: v.pago ?? toca ?? undefined, ...(!v.pago && toca ? { nota: `El ${larga(toca)} llega una saca, según el calendario de Logista. Esa mañana se paga la anterior.` } : {}) },
     pedido: { texto: 'Importe de la saca que se paga ese día', tipo: 'euros', valor: v.pedido, nota: 'El de la que llegó la vez pasada, no el de la que llega ese día.' }, origen: { texto: '¿De dónde sale ese importe?', tipo: 'uno', ops: ORIGEN, valor: v.origen ?? 'factura' },
@@ -147,6 +155,7 @@ function saca(cont) {
     if (!x.pago) return 'Pon qué día se paga';
     if (x.pago < ctx.hoy && x.pago !== v.pago) return 'Ese día ya ha pasado';
     if (sacas.some((s) => s.clave !== clave && s.datos.pago === x.pago)) return 'Ya hay una saca apuntada para ese día. Corrige esa';
+    const raro = lejos(x.pago, 'El día de pago'); if (raro) return raro;
     return guardar([[clave ?? nuevaClave('saca'), x]]);
   }, { dejar }).f });
 }
@@ -162,10 +171,14 @@ const ops = (cuando) => {
 const estaba = (r) => (r.cerrados == null ? '' : r.abierta ? `a${r.cerrados}` : r.sinAyer ? 'n' : `${r.cerrados}`);
 // Lo que se pregunta siempre que se cuenta, y cómo queda guardado. Lo usan el recuento y el corte cero.
 const VENDIDO = (v) => ({ texto: 'Efectivo que marcaba Strator en ese momento', tipo: 'euros', valor: v.vendido, si: (x) => x.cajas.startsWith('a'), nota: 'Hace falta para no contar dos veces lo vendido antes del recuento.' });
-function contado(x, nombres = SITIOS) {
+// `avisa`: al guardar. Lo que se calcula mientras se escribe no pregunta nada.
+function contado(x, nombres = SITIOS, avisa = false) {
   if (!x.cuando) return { fallo: 'Pon cuándo se ha contado' };
-  if (x.cuando > ctx.ahora) return { fallo: 'Ese momento todavía no ha llegado' };
+  if (x.cuando > yaSon()) return { fallo: 'Ese momento todavía no ha llegado' };
   if (!x.cajas) return { fallo: 'Di qué cajas están dentro' };
+  // Los sábados hay una sola caja para todo el día: «entera» vale aunque sea por la mañana.
+  const T = ctx.d.ajustes.turnos, t = T[x.cajas.startsWith('a') ? +x.cajas.slice(1) : +x.cajas - 1], pronto = avisa && t?.abre && minutos(x.cuando.slice(11, 16)) + 60 < minutos(t.abre) && new Date(`${dia(x.cuando)}T12:00Z`).getUTCDay() !== 6;
+  const raro = pronto && confirma(`A las ${x.cuando.slice(11, 16)} del ${corta(x.cuando)} el turno de ${t.nombre} todavía no había abierto. Mira qué cajas están dentro`); if (raro) return { fallo: raro };
   const falta = Object.keys(SITIOS).find((k) => x[k] == null); if (falta) return { fallo: `Falta «${nombres[falta]}». Si no hay nada, pon 0` };
   const abierta = x.cajas.startsWith('a'), sitios = Object.fromEntries(Object.keys(SITIOS).map((k) => [k, x[k]]));
   return { datos: { cuando: x.cuando, importe: Object.values(sitios).reduce((s, i) => s + i, 0), sitios, cerrados: x.cajas === 'n' ? 0 : Number(x.cajas.replace('a', '')), abierta, vendido: abierta ? x.vendido : null, ...(x.cajas === 'n' ? { sinAyer: antes(x.cuando) } : {}) } };
@@ -178,7 +191,7 @@ function recuento(cont) {
   const llama = new Map(arqueos(ctx.v, ctx.d.saca?.pago).map((x) => [x.clave, x.nombre])), ultimo = items[0]?.datos.cuando === ctx.d.recuento?.cuando;
   conLista(cont, { medias: 'recuento', nuevo: 'Hacer un arqueo', items: items.map((r, i) => ({ ...r, detalle: detalleArqueo(r.datos, !i && ultimo), texto: `${llama.get(r.clave)}: ${euros(r.datos.importe)}`, nota: `${hora(r.datos.cuando)} · ${r.quien}${i ? ' · no se usa: hay uno más reciente' : lleva(r.datos)}`, botones: (corregir) => [boton('Corregir', () => corregir()), quitar(r.clave)] })),
     formu: (clave, v, dejar) => {
-      const cuando = v.cuando ?? ctx.ahora, viejo = clave && !v.sitios ? `Antes estaba todo junto: ${euros(v.importe)}. Repártelo.` : 'Si en un sitio no hay nada, pon 0. Sin el banco ni lo que siga dentro de las máquinas.';
+      const cuando = v.cuando ?? yaSon(), viejo = clave && !v.sitios ? `Antes estaba todo junto: ${euros(v.importe)}. Repártelo.` : 'Si en un sitio no hay nada, pon 0. Sin el banco ni lo que siga dentro de las máquinas.';
       const { H, B, campos, pon } = maquinasYBancos(v);
       const f = formulario({
         cuando: { texto: '¿Cuándo se ha contado?', tipo: 'momento', valor: cuando },
@@ -189,7 +202,7 @@ function recuento(cont) {
         ...Object.fromEntries(maquinas.map((m) => [`de ${m}`, { texto: `Lo último recogido de ${m === JUNTO.hucha ? 'las máquinas' : m}, ¿está dentro?`, tipo: 'uno', ops: LO_DE, valor: v.maquinas?.[m] ?? '' }])),
         ...campos({ hucha: 'Dentro de las máquinas, si se han abierto', banco: 'Los bancos, si se han mirado ahora', nota: 'Si no, déjalo en blanco: sigue valiendo lo último que se sabe.' }),
       }, (x, cuenta) => {
-        const { fallo, datos } = contado(x); if (fallo) return fallo;
+        const { fallo, datos } = contado(x, SITIOS, true); if (fallo) return fallo;
         const contadas = pon(H, 'maquina', 'h', x).filter((y) => y.importe != null), miradas = pon(B, 'texto', 'b', x).filter((y) => y.importe != null);
         // Con la hucha contada después de recoger ya no hace falta quitarla de la cuenta.
         const nuevo = { ...datos, maquinas: Object.fromEntries(maquinas.map((m) => [m, x[`de ${m}`]]).filter(([m, y]) => y && !(y === 'si' && contadas.some((h) => h.maquina === m)))), ...(contadas.length ? { huchas: contadas } : {}), ...(miradas.length ? { bancos: miradas } : {}), ...conCuenta(cuenta, H) };
@@ -270,7 +283,7 @@ function corte(cont) {
   conLista(cont, { medias: 'corte', nuevo: 'Hacer otro corte cero', items: hechos.slice(0, 4).map((c, i) => { const x = verCorte(c.datos, ctx.lecturas); return { ...c, texto: `${c.datos.saca ? `Saca del ${corta(c.datos.saca)}` : `Pagada el ${corta(c.datos.pagada)}`}: ${x.total == null ? 'falta algo' : `han quedado ${euros(x.total)}`}`, nota: `${c.quien} · pagada el ${hora(c.datos.pagada)} · contado el ${hora(c.datos.cuando)}`, detalle: pintarCorte(x, hechos.slice(i + 1).find((y) => !y.varios)?.datos, c.datos.cuadra, contadoTarde(c.datos)), botones: (corregir) => [boton('Corregir', () => corregir()), quitar(c.clave)] }; }),
     formu: (clave, v, dejar) => {
       const sinCorte = [...ya].filter(([f]) => !con.has(f) || f === v.saca).sort().at(-1), toca = ctx.d.saca?.pago, sabe = [v.saca, sinCorte?.[0], toca].filter(Boolean),
-        hay = [...new Set([...sabe, ...(con.has(ctx.hoy) ? [] : [ctx.hoy])])].sort(), cuando = v.cuando ?? ctx.ahora;
+        hay = [...new Set([...sabe, ...(con.has(ctx.hoy) ? [] : [ctx.hoy])])].sort(), cuando = v.cuando ?? yaSon();
       const { H, B, campos, pon } = maquinasYBancos(v, true);
       return conDias(formulario({
         saca: { titulo: 'El pago', texto: '¿Qué saca se ha pagado?', tipo: 'uno', ops: [['', 'Elige una'], ...hay.map((f) => [f, `La que se ha pagado ${f === ctx.hoy ? 'hoy,' : 'el'} ${larga(f)}`]), ['otra', 'Una que no está apuntada']], valor: v.saca ?? (clave ? 'otra' : sinCorte?.[0] ?? (toca && toca <= ctx.hoy ? toca : sabe.length || con.has(ctx.hoy) ? '' : ctx.hoy)) },
@@ -283,10 +296,10 @@ function corte(cont) {
         ...campos({ hucha: 'Las huchas, sin recoger', banco: 'Los bancos, después de pagar', ojoHucha: 'Si se ha recogido después, pon lo que quede de verdad.', ojoBanco: 'Si es de antes de pagar, mira el de ahora en el banco.' }),
       }, (x, cuenta) => {
         if (!x.saca) return 'Di qué saca se ha pagado';
-        const saca = x.saca === 'otra' ? null : x.saca, pagada = x.pagada || alAbrir(saca ?? dia(x.cuando ?? ctx.ahora), x.cuando ?? ctx.ahora);
-        if (pagada > ctx.ahora) return 'El momento del pago todavía no ha llegado';
+        const saca = x.saca === 'otra' ? null : x.saca, pagada = x.pagada || alAbrir(saca ?? dia(x.cuando ?? yaSon()), x.cuando ?? yaSon());
+        if (pagada > yaSon()) return 'El momento del pago todavía no ha llegado';
         if (saca && hechos.some((c) => c.clave !== clave && c.datos.saca === saca)) return 'Esa saca ya tiene su corte cero. Corrige ese';
-        const { fallo, datos } = contado(x, QUEDA); if (fallo) return fallo;
+        const { fallo, datos } = contado(x, QUEDA, true); if (fallo) return fallo;
         if (x.cuando < pagada) return 'El dinero hay que contarlo después de pagar. Mira las dos horas';
         const nuevo = { saca, pagada, ...datos, huchas: pon(H, 'maquina', 'h', x), bancos: pon(B, 'texto', 'b', x), ...conCuenta(cuenta, H) }, c = clave ? recuadra(v, nuevo) : cuadraTrasPagar(ctx.d, ctx.r, nuevo),
           debia = clave ? v.pagado : saca && ctx.d.saca?.pago === saca ? loDebido(ctx.r) : null; // lo que se ha pagado se queda con el corte: luego ya no está en la cuenta
@@ -326,7 +339,7 @@ function filaPrevista(titulo, puesto, porDefecto) {
 function diasDe(de, recoge) {
   const { saca: s } = ctx.d, dias = []; if (!s) return dias;
   const medida = ctx.d.huchas?.find((h) => h.maquina === de)?.cuando;
-  for (let f = de === 'tienda' ? ctx.hoy : sumarDias(dia(medida ?? ctx.ahora), 1); f < (de === 'tienda' ? s.pago : recoge ?? '') && dias.length < 60; f = sumarDias(f, 1)) dias.push(f);
+  for (let f = de === 'tienda' ? ctx.hoy : sumarDias(dia(medida ?? yaSon()), 1); f < (de === 'tienda' ? s.pago : recoge ?? '') && dias.length < 60; f = sumarDias(f, 1)) dias.push(f);
   return dias;
 }
 function prevision(de) {
@@ -358,8 +371,8 @@ const plegable = (id, izq, der, dentro) => {
   const d = el('details', 'fila'), s = el('summary', 'linea'); d.open = abiertas.has(id); s.append(el('span', '', izq), el('span', '', der)); d.append(s, ...dentro);
   d.addEventListener('toggle', () => (d.open ? abiertas.add(id) : abiertas.delete(id))); return d;
 };
-// La previsión del motor, día a día, solo si se puso antes de que ese día acabara.
-const delMotor = (q) => new Map([...ctx.v.keys()].filter((k) => k.startsWith(`prev|${q}|`)).map((k) => [k.split('|')[2], dato(ctx.v, k), ctx.v.get(k).distintos[0].creado]).filter(([f, x, creado]) => x?.normal != null && x.origen !== 'media' && dia(aLocal(new Date(creado))) <= f).map(([f, x]) => [f, x.normal]));
+// La previsión del motor, día a día, solo si se puso antes de que ese día acabara. La de los Excel o el libro, y encima la puesta a mano.
+const delMotor = (q) => new Map([...previstoDe(ctx.lecturas, q), ...[...ctx.v.keys()].filter((k) => k.startsWith(`prev|${q}|`)).map((k) => [k.split('|')[2], dato(ctx.v, k), ctx.v.get(k).distintos[0].creado]).filter(([f, x, creado]) => x?.normal != null && x.origen !== 'media' && dia(aLocal(new Date(creado))) <= f).map(([f, x]) => [f, x.normal])]);
 function media(cont) {
   const t = tabla(ctx.lecturas, ctx.d.ajustes, ctx.hoy, (q, f) => Boolean(dato(ctx.v, claveAparte(q, f)) || dato(ctx.v, `fiesta|${f}`)), delMotor), desde = sumarDias(ctx.hoy, -7 * SEMANAS);
   cont.append(el('p', 'nota', 'La venta normal es la media de los cuatro últimos días iguales. La floja, el peor de los cuatro. No cuentan los festivos.'));
@@ -371,12 +384,12 @@ function media(cont) {
       return plegable(`${q}|${i}`, SEMANA[i], m.normal == null ? `${m.faltan === 1 ? 'falta 1 día' : `faltan ${m.faltan} días`}` : `${euros(m.normal)} / ${euros(m.poco)}`, [ul]);
     });
     cont.append(el('h3', '', q === 'tienda' ? 'La tienda' : q), ...dias);
-    cont.append(el('p', 'nota', !a ? 'Todavía no hay días bastantes para saber si acierta.' : `Comprobado con ${a.cuantos === 1 ? '1 día' : `${a.cuantos} días`} de las cuatro últimas semanas: habría dicho ${euros(a.normal)} y se vendieron ${euros(a.real)}. En un día suelto falla unos ${euros(a.fallo)}. ${a.peor === 0 ? 'Ningún día se vendió menos que la floja.' : `${a.peor === 1 ? 'Un día' : `${a.peor} días`} se vendió menos que la floja.`}`));
+    cont.append(el('p', 'nota importe', !a ? 'Todavía no hay días bastantes para saber si acierta.' : `Comprobado con ${a.cuantos === 1 ? '1 día' : `${a.cuantos} días`} de las cuatro últimas semanas: habría dicho ${euros(a.normal)} y se vendieron ${euros(a.real)}. En un día suelto falla unos ${euros(a.fallo)}. ${a.peor === 0 ? 'Ningún día se vendió menos que la floja.' : `${a.peor === 1 ? 'Un día' : `${a.peor} días`} se vendió menos que la floja.`}`));
     const fuera = [...ctx.v.keys()].filter((k) => k.startsWith(`aparta|${q}|`) && dato(ctx.v, k)).map((k) => k.split('|')[2]).filter((f) => f >= desde).sort(), mal = [...(x.mal ?? [])].filter(([f]) => f >= desde && f < ctx.hoy).sort();
     if (fuera.length) cont.append(plegable(`${q}|fuera`, 'Días que has quitado', `${fuera.length}`, fuera.map((f) => { const l = el('div', 'linea'); l.append(el('span', '', larga(f)), boton('Volver a usar', () => guardar([[claveAparte(q, f), null]]))); return l; })));
     if (mal.length) cont.append(plegable(`${q}|mal`, 'Días que no se pueden usar', `${mal.length}`, mal.map(([f, m]) => { const l = el('div', 'linea'); l.append(el('span', '', larga(f)), el('span', 'nota', m)); return l; })));
     const c = x.compara;
-    cont.append(el('p', 'nota', !c.cuantos ? `Comparada con el motor: 0 días de ${MINIMO}. Pon la previsión del motor cada día en «Previsión de ${q === 'tienda' ? 'la tienda' : q}», antes de que pase.`
+    cont.append(el('p', 'nota', !c.cuantos ? `Comparada con el motor: 0 días de ${MINIMO}. ${ctx.d.conLibro ? 'Se compara sola, con la previsión que trae el libro.' : `Pon la previsión del motor cada día en «Previsión de ${q === 'tienda' ? 'la tienda' : q}», antes de que pase.`}`
       : `Comparada con el motor ${c.cuantos === 1 ? '1 día' : `${c.cuantos} días`}${c.vale ? '' : ` de ${MINIMO}`}. Se vendieron ${euros(c.real)}: el motor decía ${euros(c.motor)} y la media, ${euros(c.media)}. En un día suelto falla unos ${euros(c.falloMotor)} el motor y ${euros(c.falloMedia)} la media.`));
     if (q !== 'tienda') cont.append(el('p', 'nota', 'En las máquinas sirve para varios días juntos. Un día suelto falla mucho.'));
     if (c.vale && x.orden.some((i) => x.semana[i].normal != null)) cont.append(boton(q === 'tienda' ? 'Usar esta media para la tienda' : `Usar esta media para ${q}`, () => guardar([[`semana|${q}`, aceptar(x, dato(ctx.v, `semana|${q}`) ?? {})]]), 'suave'));
@@ -395,12 +408,13 @@ function pagos(cont) {
     texto: { texto: '¿Qué hay que pagar?', valor: v.texto }, importe: { texto: 'Importe', tipo: 'euros', valor: v.importe, nota: 'Si no lo sabes, déjalo vacío: la cuenta saldrá incompleta.' },
     vence: { texto: '¿Hasta qué día se puede pagar?', tipo: 'dia', valor: v.vence }, con: { texto: '¿Con qué dinero se paga?', tipo: 'uno', ops: CON, valor: v.con ?? '' },
     conQue: { texto: '¿Con cuál?', valor: v.conQue, si: (x) => x.con === 'aparte', nota: 'Por ejemplo: la caja de esa mañana.' },
-    ya: { texto: 'Ya está pagado', tipo: 'si', valor: v.pagado }, pagado: { texto: '¿Cuándo se pagó?', tipo: 'momento', valor: v.pagado ?? ctx.ahora, si: (x) => x.ya }, de: { texto: '¿De dónde salió?', tipo: 'uno', ops: [['caja', 'En efectivo'], ['banco', 'Por el banco']], valor: v.de ?? 'caja', si: (x) => x.ya && x.con !== 'aparte' },
+    ya: { texto: 'Ya está pagado', tipo: 'si', valor: v.pagado }, pagado: { texto: '¿Cuándo se pagó?', tipo: 'momento', valor: v.pagado ?? yaSon(), si: (x) => x.ya }, de: { texto: '¿De dónde salió?', tipo: 'uno', ops: [['caja', 'En efectivo'], ['banco', 'Por el banco']], valor: v.de ?? 'caja', si: (x) => x.ya && x.con !== 'aparte' },
   }, (x) => {
     if (!x.texto) return 'Pon qué es';
     if (x.con === 'aparte' && !x.conQue) return 'Di con qué dinero se paga';
     if (x.ya && !x.pagado) return 'Pon cuándo se pagó';
-    if (x.ya && x.pagado > ctx.ahora) return 'Ese momento todavía no ha llegado';
+    if (x.ya && x.pagado > yaSon()) return 'Ese momento todavía no ha llegado';
+    const raro = lejos(x.vence, 'El último día para pagar') ?? (x.ya ? lejos(x.pagado, 'El día en que se pagó') : null); if (raro) return raro;
     const { ya, ...resto } = x;
     return guardar([[clave ?? nuevaClave('pago'), { ...resto, vence: x.vence || null, con: x.con || null }]]);
   }, { dejar }).f });
@@ -417,16 +431,17 @@ function mueve(cont) {
     formu: (clave, v, dejar) => formulario({
       que: { texto: '¿Qué ha pasado?', tipo: 'uno', ops: QUE, valor: v.que ?? 'aCasa', nota: 'De casa al estanco, o al revés, no cambia cuánto dinero hay: solo dónde está.' }, texto: { texto: '¿Qué es?', valor: v.texto, si: (x) => x.que === 'entra', nota: 'Por ejemplo, un préstamo. Las ventas no se apuntan aquí: vienen en los archivos.' },
       maquina: { texto: '¿De qué máquina?', tipo: 'uno', ops: [...(maquinas.length > 1 ? [['', 'Elige una']] : []), ...[...new Set([...maquinas, ...(v.maquina ? [v.maquina] : [])])].map((m) => [m, m])], valor: v.maquina ?? (maquinas.length > 1 ? '' : maquinas[0]), si: (x) => x.que === 'recojo' },
-      importe: { texto: 'Importe', tipo: 'euros', valor: v.importe }, cuando: { texto: '¿Cuándo?', tipo: 'momento', valor: v.cuando ?? ctx.ahora }, en: { texto: '¿Dónde ha entrado?', tipo: 'uno', ops: [['caja', 'En efectivo'], ['banco', 'En el banco']], valor: v.en ?? 'caja', si: (x) => x.que === 'entra' },
+      importe: { texto: 'Importe', tipo: 'euros', valor: v.importe }, cuando: { texto: '¿Cuándo?', tipo: 'momento', valor: v.cuando ?? yaSon() }, en: { texto: '¿Dónde ha entrado?', tipo: 'uno', ops: [['caja', 'En efectivo'], ['banco', 'En el banco']], valor: v.en ?? 'caja', si: (x) => x.que === 'entra' },
       sitio: { texto: '¿En casa o en el estanco?', tipo: 'uno', ops: EFECTIVO, valor: v.sitio ?? '', si: deSitio },
       queda: { texto: '¿Queda dinero dentro de la máquina?', tipo: 'uno', ops: [['', 'Elige una'], ['no', 'No, la he vaciado'], ['si', 'Sí, solo he cogido una parte']], valor: v.queda ?? '', nota: 'Sin contar los tubos del cambio. Cuando llegue el archivo de recaudaciones, vale el archivo.', si: (x) => x.que === 'recojo' },
       ya: { texto: 'Ya ha llegado: no es una promesa', tipo: 'si', valor: !!clave && v.que === 'entra', si: (x) => x.que === 'entra' },
-    }, ({ ya, ...x }) => (x.importe == null ? 'Pon el importe' : !x.cuando ? 'Pon cuándo' : x.cuando > ctx.ahora ? 'Ese momento todavía no ha llegado' : x.que === 'recojo' && !x.maquina ? 'Di de qué máquina' : x.que === 'recojo' && !x.queda ? 'Di si queda dinero dentro' : x.que === 'entra' && !x.texto ? 'Pon qué es' : x.que === 'entra' && !ya ? 'Marca que ya ha llegado. Si todavía no lo tenéis, no lo apuntes' : guardar([[clave ?? nuevaClave('mueve'), x.que === 'recojo' ? { ...x, ...(x.maquina === JUNTO.hucha ? { junta: true } : {}) } : (({ maquina, queda, ...y }) => y)(x)]])), { dejar }).f });
+    }, ({ ya, ...x }) => (x.importe == null ? 'Pon el importe' : !x.cuando ? 'Pon cuándo' : x.cuando > yaSon() ? 'Ese momento todavía no ha llegado' : x.que === 'recojo' && !x.maquina ? 'Di de qué máquina' : x.que === 'recojo' && !x.queda ? 'Di si queda dinero dentro' : x.que === 'entra' && !x.texto ? 'Pon qué es' : x.que === 'entra' && !ya ? 'Marca que ya ha llegado. Si todavía no lo tenéis, no lo apuntes' : guardar([[clave ?? nuevaClave('mueve'), x.que === 'recojo' ? { ...x, ...(x.maquina === JUNTO.hucha ? { junta: true } : {}) } : (({ maquina, queda, ...y }) => y)(x)]])), { dejar }).f });
 }
 
 // ---- Entradas y salidas de la caja que el concepto no explica (S7, S13), y lo que se recuerda de cada concepto (S15)
 const CUENTAN = ['guardado', 'prestamo']; // suman dinero: valen solo para esa vez. Lo demás se recuerda para el mismo concepto
-const porExplicar = () => (ctx.d.movs ?? []).filter((m) => m.cuando > ctx.d.desde && (m.importe > 0 || !m.clase || m.aMano));
+// Los mismos que mira la cuenta: de lo que ya no cuenta no se pregunta.
+const porExplicar = () => (ctx.r?.movs ?? []).filter((m) => (m.importe > 0 || !m.clase || m.aMano));
 const recordados = () => [...lista(ctx.v, 'concepto'), ...lista(ctx.v, 'entrada')].sort((a, b) => a.clave.localeCompare(b.clave));
 function salidas(cont) {
   const ul = el('ul', 'puestos'), hay = porExplicar(), viejos = recordados();
@@ -469,13 +484,13 @@ function bizums(cont) {
 function filas() {
   const { v, d, r } = ctx, F = [], falla = (re) => r.incompleta.some((t) => re.test(t)), ya = pagadas(v), s = lista(v, 'saca').filter((x) => !ya.has(x.datos.pago)).sort((a, b) => a.datos.pago.localeCompare(b.datos.pago))[0]?.datos;
   const pon = (id, titulo, montar, texto, falta = false) => F.push({ id, titulo, montar, texto, falta });
-  const E = d.saca?.excel && d.saca, tE = E && (E.oficial?.importe ?? E.lineas.reduce((q, l) => (q === null || l.importe == null ? null : q + l.importe), 0)), dudaE = falla(/^Cuánto es la saca/);
-  if (E) pon('saca', 'La saca', saca, `${larga(E.pago)}${dudaE || tE == null ? ', sin cerrar' : `, ${euros(tE)}`}, del Excel`, dudaE || tE == null);
+  const E = (d.saca?.excel || d.saca?.facturas) && d.saca, tE = E && (E.oficial?.importe ?? E.lineas.reduce((q, l) => (q === null || l.importe == null ? null : q + l.importe), 0)), dudaE = falla(/^Cuánto es la saca/), DEL = E?.facturas ? ', de las facturas de Logista' : d.conLibro ? ', del libro' : ', del Excel';
+  if (E) pon('saca', 'La saca', saca, `${larga(E.pago)}${dudaE || tE == null ? ', sin cerrar' : `, ${euros(tE)}`}${DEL}`, dudaE || tE == null);
   else pon('saca', 'La saca', saca, !s ? 'falta' : `${larga(s.pago)}${importeSaca(s) == null ? ', falta el importe' : `, ${euros(importeSaca(s))}`}`, !s || importeSaca(s) == null);
   const c0 = lista(v, 'corte').sort((a, b) => b.datos.cuando.localeCompare(a.datos.cuando))[0]?.datos, sinC0 = falla(/^El corte cero/);
   pon('corte', 'Corte cero', corte, sinC0 ? 'falta' : c0 ? `el del ${corta(c0.cuando)}` : 'al pagar la saca', sinC0);
-  pon('recuento', 'Arqueo: contar el dinero', recuento, sinC0 ? 'sirve el corte cero' : !d.recuento ? 'falta' : d.recuento.importe == null ? `falta ${d.recuento.sinSaber?.toLowerCase() ?? ''}` : `${corta(d.recuento.cuando)}, ${euros(d.recuento.importe)}${d.recuento.excel ? ', del Excel' : d.recuento.pagada ? ', del corte cero' : ''}`, d.recuento?.importe == null || falla(/^Cuánto marcaba/));
-  pon('cambio', 'Cambio que no se toca', cambio, d.cambio ? `${euros(d.cambio.importe)}${d.cambio.excel ? ', del Excel' : ''}` : 'falta', !d.cambio);
+  pon('recuento', 'Arqueo: contar el dinero', recuento, sinC0 ? 'sirve el corte cero' : !d.recuento ? 'falta' : d.recuento.importe == null ? `falta ${d.recuento.sinSaber?.toLowerCase() ?? ''}` : `${corta(d.recuento.cuando)}, ${euros(d.recuento.importe)}${d.recuento.excel ? DEL : d.recuento.pagada ? ', del corte cero' : ''}`, d.recuento?.importe == null || falla(/^Cuánto marcaba/));
+  pon('cambio', 'Cambio que no se toca', cambio, d.cambio ? `${euros(d.cambio.importe)}${d.cambio.excel ? DEL : ''}` : 'falta', !d.cambio);
   const ft = falla(/^Previsión de (la tienda|ventas)/);
   pon('tienda', 'Previsión de la tienda', prevision('tienda'), ft ? 'falta' : d.saca ? 'puesta' : 'después de la saca', ft && Boolean(d.saca));
   for (const h of d.huchas ?? []) if (d.saca && !h.junto && diasEntre(h.cuando, d.saca.pago) > 1) { const rec = dato(v, `recoge|${h.maquina}`)?.dia, f = r.incompleta.some((t) => t.startsWith(`Previsión de ${h.maquina} del`)); pon(`maquina ${h.maquina}`, `Previsión de ${h.maquina}`, prevision(h.maquina), f ? 'falta' : rec ? `se recoge el ${corta(rec)}` : 'sin día de recogida', f); }

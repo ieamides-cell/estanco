@@ -46,6 +46,9 @@ export function previsto(v, de, f, cerrados = []) {
 // Sacas ya pagadas, por su día: las dichas en «La saca» y las que tienen su corte cero.
 export const pagadas = (v) => new Map([...lista(v, 'corte').filter((c) => c.datos.saca).map((c) => [c.datos.saca, c.datos.pagada]), ...lista(v, 'saca').filter((s) => s.datos.pagada).map((s) => [s.datos.pago, s.datos.pagada])]);
 
+// Los días de las sacas pagadas que se saben: el que tocaba y el que se pagó.
+export const diasPagados = (v) => [...pagadas(v)].flat().filter(Boolean).map(dia);
+
 export const comoSaca = (s) => ({ pago: s.pago, oficial: s.total == null ? null : { importe: s.total, estado: 'total de Logista' },
   lineas: [{ texto: 'Pedido a Logista', importe: s.pedido, estado: s.pedido == null ? '' : { factura: 'factura de Logista', pedido: 'pedido, sin factura todavía', ojo: 'a ojo' }[s.origen] }, { texto: 'Recargas cobradas para Logista', importe: s.recargas, estado: s.recargas == null ? '' : 'estimada' }] });
 
@@ -65,6 +68,9 @@ export function prever(v, { saca, desde, hoy, recogidas, cerrados, motor = () =>
   if (puestas.length || motores) return { origen, hecha: motores ? motorDe : puestas.at(-1).slice(0, 10), semanaDe: [...v.values()].filter((x) => x.clave.startsWith('semana|')).map((x) => x.distintos.at(-1).creado.slice(0, 10)).sort()[0], tienda, maquinas, ...(otras.length ? { otras } : {}) };
   return tienda.some((p) => p.cerrado) ? { origen: 'puesta a mano', hecha: hoy, tienda, maquinas: [] } : undefined;
 }
+
+// La previsión de siempre, para una saca que no está puesta a mano.
+export const preverMano = (base, v, hoy, saca) => prever(v, { saca, desde: base.recuento?.sinAyer ?? dia(base.recuento?.cuando ?? hoy), hoy, recogidas: (base.recogidas ?? []).filter((r) => r.importe == null), cerrados: base.ajustes.cerrado });
 
 export function aMano(base, manuales, hoy, v = vivos(manuales)) {
   const avisosMano = [];
@@ -93,11 +99,11 @@ export function aMano(base, manuales, hoy, v = vivos(manuales)) {
   const entradas = [], movidos = [], recogidasMano = [];
   for (const { datos: m, varios } of lista(v, 'mueve')) {
     if (varios) continue;
-    const pon = (en, texto, importe) => entradas.push({ cuando: m.cuando, texto, importe, en, estado: `apuntado a mano, ${corta(m.cuando)}`, sitio: m.sitio || undefined });
+    const pon = (en, texto, importe, mas = {}) => entradas.push({ ...mas, cuando: m.cuando, texto, importe, en, estado: `apuntado a mano, ${corta(m.cuando)}`, sitio: m.sitio || undefined });
     if (m.que === 'aCasa' || m.que === 'aEstanco') movidos.push({ que: m.que, cuando: m.cuando, importe: m.importe }); // cambia de sitio: no hay ni más ni menos
     if (m.que === 'recojo') recogidasMano.push({ maquina: m.maquina, cuando: m.cuando, importe: m.importe, aMano: true, junta: m.junta || undefined, queda: m.queda === 'si', sitio: m.sitio || undefined });
     if (m.que === 'entra') pon(m.en, m.texto, m.importe);
-    if (m.que === 'alBanco') { pon('caja', 'Efectivo llevado al banco', -m.importe); pon('banco', 'Efectivo ingresado en el banco', m.importe); }
+    if (m.que === 'alBanco') { pon('caja', 'Efectivo llevado al banco', -m.importe); pon('banco', 'Efectivo ingresado en el banco', m.importe, { deCaja: true }); }
     if (m.que === 'delBanco') { pon('banco', 'Sacado del banco', -m.importe); pon('caja', 'Efectivo sacado del banco', m.importe); }
   }
 

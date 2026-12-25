@@ -1,7 +1,7 @@
 // Qué versión del programa lleva cada aparato. Uno con la vieja no entiende lo apuntado con la nueva y puede enseñar otra cifra.
 import { el, boton } from './apuntar.js';
 
-export const PROGRAMA = 54; // el mismo número que en sw.js: publicar.py y las pruebas lo comprueban
+export const PROGRAMA = 55; // el mismo número que en sw.js: publicar.py y las pruebas lo comprueban
 const DIAS = 14; // de un aparato que lleva más sin usarse no se avisa en el inicio: solo sale en la lista de aparatos
 const CON_BOTON = 49; // desde esta, un aparato atrasado se pone al día con el botón «Actualizar»
 const $ = (id) => document.getElementById(id), espera = (ms) => new Promise((r) => setTimeout(r, ms));

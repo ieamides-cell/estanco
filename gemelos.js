@@ -35,7 +35,7 @@ const detalle = (p, y) => (DETALLE[p.tipo]?.(y.datos) ?? []).filter(Boolean).joi
 const $ = (id) => document.getElementById(id), hora = (t) => { const f = new Date(t), dos = (n) => String(n).padStart(2, '0'); return `${corta(`${f.getFullYear()}-${dos(f.getMonth() + 1)}-${dos(f.getDate())}`)} a las ${dos(f.getHours())}:${dos(f.getMinutes())}`; };
 export function pintarGemelos(x) {
   const p = x ? gemelos(x.v, x.hoy)[0] : null; $('gemelos').hidden = !p; if (!p) { $('filasGemelos').replaceChildren(); return; }
-  const responde = (cambios) => x.guardar(cambios, x.quien()), [a, b] = p.dos, igual = p.suman && detalle(p, a) === detalle(p, b);
+  const responde = async (cambios) => { const malo = await x.guardar(cambios, x.quien()); if (!malo) return; $('filasGemelos').querySelector('.aviso')?.remove(); $('filasGemelos').append(el('p', 'aviso', malo)); }, [a, b] = p.dos, igual = p.suman && detalle(p, a) === detalle(p, b);
   const fila = (y, otro, n) => {
     const [texto, importe] = dice(y.clave, y.datos), f = el('div', 'linea'), s = el('span', null, texto[0].toUpperCase() + texto.slice(1)); s.append(el('small', null, [`Lo puso ${y.quien}, ${hora(y.creado)}`, detalle(p, y)].filter(Boolean).join(' · '))); f.append(s, el('span', 'cuanto', importe == null ? '' : euros(importe)));
     return igual ? [f] : [f, boton(p.suman ? `Es lo mismo: dejar el ${n}` : `Vale el ${n}`, () => responde([[otro.clave, null]]))];

@@ -61,17 +61,21 @@ export async function excel(bytes, cual = 0) {
   return { filas, creado: creado ? new Date(creado) : null };
 }
 
-// ---- PDF de Strator: cada página es un bloque comprimido con textos sueltos y su posición
-const TROZO = /(-?[\d.]+) (-?[\d.]+) T[dD]|(?:-?[\d.]+ ){4}(-?[\d.]+) (-?[\d.]+) Tm|\(((?:\\[\s\S]|[^\\()])*)\)\s*Tj|\[((?:\((?:\\[\s\S]|[^\\()])*\)|[^\]])*)\]\s*TJ|\bBT\b/g;
+// ---- PDF: cada página es un bloque con textos sueltos y su posición. En los de Strator van las letras; en los de Logista, en hexadecimal;
+// en los de las máquinas, unos números que hay que buscar en la tabla de cada tipo de letra.
+const TROZO = /(-?[\d.]+) (-?[\d.]+) T[dD]|(?:-?[\d.]+ ){4}(-?[\d.]+) (-?[\d.]+) Tm|\(((?:\\[\s\S]|[^\\()])*)\)\s*Tj|\[((?:\((?:\\[\s\S]|[^\\()])*\)|[^\]])*)\]\s*TJ|\bBT\b|<([\dA-Fa-f\s]*)>\s*Tj|\/(\w+) [\d.]+ Tf/g, PEDAZO = /\(((?:\\[\s\S]|[^\\()])*)\)|<([\dA-Fa-f\s]*)>/g;
 const limpio = (s) => s.replace(/\\(\d{3}|[\s\S])/g, (_, c) => (c.length === 3 ? texto1252(Uint8Array.of(parseInt(c, 8))) : c));
 
-function lineas(pagina) {
-  const filas = new Map(); let x = 0, y = 0;
+const deHex = (h, tabla) => { const s = h.replace(/\s/g, ''); return tabla ? (s.match(/.{4}/g) ?? []).map((k) => tabla.get(parseInt(k, 16)) ?? '').join('') : texto1252(Uint8Array.from(s.match(/../g) ?? [], (k) => parseInt(k, 16))); };
+
+function lineas(pagina, letras) {
+  const filas = new Map(); let x = 0, y = 0, tabla;
   for (const m of pagina.matchAll(TROZO)) {
     if (m[0] === 'BT') { x = 0; y = 0; continue; }
     if (m[1] != null) { x += +m[1]; y += +m[2]; continue; }
     if (m[3] != null) { x = +m[3]; y = +m[4]; continue; }
-    const t = limpio(m[5] ?? [...m[6].matchAll(/\(((?:\\[\s\S]|[^\\()])*)\)/g)].map((k) => k[1]).join('')).trim(), fila = Math.round(y);
+    if (m[8] != null) { tabla = letras?.get(m[8]); continue; }
+    const t = (m[7] != null ? deHex(m[7], tabla) : m[5] != null ? limpio(m[5]) : [...m[6].matchAll(PEDAZO)].map((k) => (k[2] != null ? deHex(k[2], tabla) : limpio(k[1]))).join('')).trim(), fila = Math.round(y);
     if (!filas.has(fila)) filas.set(fila, []);
     if (t) filas.get(fila).push([x, t]);
   }
@@ -84,18 +88,36 @@ export function enColumnas(filas) {
   return [...c].sort((a, b) => a[0] - b[0]).flatMap(([, ts]) => ts);
 }
 
+// La tabla de cada tipo de letra: qué signo es cada número. Solo la traen algunos PDF.
+async function letrasDe(todo, bytes) {
+  const hay = new Map(); if (!todo.includes('/ToUnicode')) return hay;
+  const objetos = new Map([...todo.matchAll(/(?:^|[\r\n])(\d+) 0 obj\b/g)].map((m) => [m[1], m.index + m[0].length])), cabeza = (n) => { const i = objetos.get(n); return i == null ? '' : todo.slice(i, i + 2000).split(/endobj|stream/)[0]; };
+  for (const [, nombre, obj] of todo.matchAll(/\/(F\d+) (\d+) 0 R/g)) {
+    const donde = cabeza(obj).match(/\/ToUnicode (\d+) 0 R/)?.[1]; if (!donde || hay.has(nombre)) continue;
+    const i = todo.indexOf('stream', objetos.get(donde)), desde = i + (todo[i + 6] === '\r' ? 8 : 7), crudo = bytes.subarray(desde, todo.indexOf('endstream', desde));
+    const mapa = texto1252(cabeza(donde).includes('/FlateDecode') ? await inflar(crudo, 'deflate') : crudo), tabla = new Map(), signo = (h) => String.fromCharCode(...(h.match(/.{4}/g) ?? []).map((k) => parseInt(k, 16)));
+    for (const [, b] of mapa.matchAll(/beginbfchar([\s\S]*?)endbfchar/g)) for (const [, c, s] of b.matchAll(/<([\dA-Fa-f]+)>\s*<([\dA-Fa-f]+)>/g)) tabla.set(parseInt(c, 16), signo(s));
+    for (const [, b] of mapa.matchAll(/beginbfrange([\s\S]*?)endbfrange/g)) for (const [, a, z, uno, varios] of b.matchAll(/<([\dA-Fa-f]+)>\s*<([\dA-Fa-f]+)>\s*(?:<([\dA-Fa-f]+)>|\[([^\]]*)\])/g)) {
+      const [x, y] = [a, z].map((h) => parseInt(h, 16)), lista = varios?.match(/[\dA-Fa-f]+/g);
+      for (let k = x; k <= y && k - x < 65536; k += 1) tabla.set(k, lista ? signo(lista[k - x] ?? '') : String.fromCharCode(parseInt(uno, 16) + k - x));
+    }
+    hay.set(nombre, tabla);
+  }
+  return hay;
+}
+
 // Da las páginas de una en una, para no leer entero un PDF que no interesa.
 export async function* paginasPdf(bytes) {
-  const todo = texto1252(bytes);
+  const todo = texto1252(bytes), letras = await letrasDe(todo, bytes);
   for (let i = todo.indexOf('stream'); i >= 0; i = todo.indexOf('stream', i)) {
     const cabeza = todo.slice(Math.max(0, i - 300), i).split('obj').at(-1);
     const desde = i + (todo[i + 6] === '\r' ? 8 : 7), dicho = cabeza.match(/\/Length (\d+)(?! \d+ R)/);
     const hasta = dicho ? desde + +dicho[1] : todo.indexOf('endstream', desde);
     if (hasta < desde) return;
     i = Math.max(todo.indexOf('endstream', hasta), desde) + 9;
-    if (!cabeza.includes('/FlateDecode') || /\/(Image|XRef|ObjStm|FontFile)|\/Length1 /.test(cabeza)) continue;
-    const pagina = await inflar(bytes.subarray(desde, hasta), 'deflate').then(texto1252, () => '');
-    if (/\bBT\b/.test(pagina)) yield lineas(pagina);
+    if (/\/(Image|XRef|ObjStm|FontFile|Metadata)|\/Length1 /.test(cabeza) || (cabeza.includes('/Filter') && !cabeza.includes('/FlateDecode'))) continue;
+    const pagina = cabeza.includes('/Filter') ? await inflar(bytes.subarray(desde, hasta), 'deflate').then(texto1252, () => '') : todo.slice(desde, hasta);
+    if (/\bBT\b/.test(pagina)) yield lineas(pagina, letras);
   }
 }
 

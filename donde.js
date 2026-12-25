@@ -41,7 +41,7 @@ export function pintarDonde(x) {
 }
 export function olvidarDonde() { copia = null; for (const i of LIMPIA) $(i).replaceChildren(); $('donde').hidden = true; for (const q of $('donde').querySelectorAll('details')) q.open = false; }
 $('copiarArqueo').addEventListener('click', async () => {
-  if (!copia) return; let t = 'Copiado. Pégalo en el chat de los Excel o en un mensaje';
+  if (!copia) return; let t = 'Copiado. Pégalo en el chat que lleva las cuentas o en un mensaje';
   try { await navigator.clipboard.writeText(copia); } catch { t = 'No ha podido ser. Prueba otra vez'; }
   $('avisoDonde').textContent = t;
 });

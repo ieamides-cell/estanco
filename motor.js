@@ -1,4 +1,4 @@
-// Qué ha cambiado el motor en sus previsiones entre los dos últimos Excel leídos, y cuánto mueve lo que falta para la saca.
+// Qué ha cambiado en las previsiones entre los dos últimos Excel leídos, o entre las dos últimas veces que se leyó el libro de 2027, y cuánto mueve lo que falta para la saca.
 import { el } from './apuntar.js';
 import { euros, larga, dia, sumarDias } from './dinero.js';
 import { juntarTodo } from './actuales.js';
@@ -40,6 +40,6 @@ export function pintarMotor(x) {
     t.append(el('small', '', `Antes ${euros(c.antes.normal)}, ahora ${euros(c.normal)}${c.antes.poco !== c.poco ? `. Si se vende poco, antes ${euros(c.antes.poco)} y ahora ${euros(c.poco)}` : ''}`));
     f.append(t, el('span', 'cuanto', `${d > 0 ? '+' : ''}${euros(d)}`)); return f;
   }));
-  return `El motor ha cambiado ${m.cambios.length === 1 ? 'una previsión' : `${m.cambios.length} previsiones`}${dice ? `: ${dice}` : ''}.`;
+  return `${m.cambios.length === 1 ? 'Ha cambiado una previsión' : `Han cambiado ${m.cambios.length} previsiones`}${dice ? `: ${dice}` : ''}.`;
 }
 export function olvidarMotor() { for (const i of ['resumenMotor', 'filasMotor']) $(i).replaceChildren(); $('motor').hidden = true; }

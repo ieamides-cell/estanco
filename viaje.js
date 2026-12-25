@@ -2,13 +2,16 @@
 // Si la caja de otro falta, está dañada o es más vieja que la que hay aquí, se deja una copia
 // en un archivo aparte: nunca encima, porque su dueño puede estar subiendo una más nueva.
 
+// De esto solo vale lo último, y lo viejo se quita al leer lo nuevo. La copia de fuera todavía lo tiene: no se recupera, o la caja crecería sin parar.
+const SOLO_LO_ULTIMO = new Set(['actuales', 'calendario', 'super', 'existencias']);
 // El dueño junta lo suyo que encuentre fuera y aquí no esté. Dice si ha cambiado algo.
 export function fundir(mia, fuera) {
   const desde = mia.datos?.empezado ?? '';
   let cambia = false;
   for (const k of ['apuntes', 'lecturas', 'manuales']) {
     const tengo = new Set((mia[k] ??= []).map((x) => x.id));
-    const nuevos = (fuera[k] ?? []).filter((x) => !tengo.has(x.id) && (x.creado ?? x.leido ?? '') >= desde);
+    const cual = (x) => (x.tipo === 'existencias' ? x.clave : x.tipo), pasada = (x) => k === 'lecturas' && SOLO_LO_ULTIMO.has(x.tipo) && mia[k].some((y) => cual(y) === cual(x) && y.leido >= x.leido);
+    const nuevos = (fuera[k] ?? []).filter((x) => !tengo.has(x.id) && !pasada(x) && (x.creado ?? x.leido ?? '') >= desde);
     if (nuevos.length) { mia[k].push(...nuevos); cambia = true; }
   }
   if (!mia.datos && fuera.datos) { mia.datos = fuera.datos; cambia = true; }

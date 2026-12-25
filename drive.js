@@ -1,6 +1,6 @@
 // Las cajas cerradas en Google Drive. Sin pantalla. Con este permiso solo se ven los archivos que ha creado la aplicación.
 const API = 'https://www.googleapis.com/drive/v3/files', SUBIR = 'https://www.googleapis.com/upload/drive/v3/files', QUIEN = 'https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)';
-const CARPETA = 'ESTANCO CAJAS (no tocar)', TICKETS = 'TICKETS DEL ESTANCO', DE_CARPETA = 'application/vnd.google-apps.folder', NOMBRE = /^(caja_[\w-]{8,40}|copia_[\w-]{8,40}\.[\w-]{8,40})\.json$/;
+const CARPETA = 'ESTANCO CAJAS (no tocar)', TICKETS = 'TICKETS DEL ESTANCO', ORIGINALES = 'ESTANCO ARCHIVOS (no tocar)', DE_CARPETA = 'application/vnd.google-apps.folder', DE_PAQUETE = 'application/octet-stream', PAQUETE = /^archivos_\d{4}-\d{2}-\d{2}_[\w-]{12}\.estanco$/, NOMBRE = /^(caja_[\w-]{8,40}|copia_[\w-]{8,40}\.[\w-]{8,40})\.json$/;
 const RECIEN = 300000; // lo recién creado puede tardar en salir en la lista de Google
 const huella = async (t) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', typeof t === 'string' ? new TextEncoder().encode(t) : t))].map((x) => x.toString(16).padStart(2, '0')).join('');
 const dicho = (que) => Object.assign(new Error(que), { dicho: true });
@@ -9,9 +9,9 @@ const dicho = (que) => Object.assign(new Error(que), { dicho: true });
 export function abrirDrive({ acceso, conocidas, pausa = 1000 }) {
   let vistos = null; const recientes = new Map(); // nombre -> archivo
 
-  async function pide(url, o = {}) {
+  async function pide(url, { plazo = 60000, ...o } = {}) {
     for (let n = 0, renovado = false; ; n += 1) {
-      const r = await fetch(url, { ...o, cache: 'no-store', headers: { ...o.headers, Authorization: `Bearer ${await acceso()}` }, signal: AbortSignal.timeout(60000) });
+      const r = await fetch(url, { ...o, cache: 'no-store', headers: { ...o.headers, Authorization: `Bearer ${await acceso()}` }, signal: AbortSignal.timeout(plazo) });
       if (r.ok) return r;
       const motivo = (await r.json().catch(() => null))?.error?.errors?.[0]?.reason ?? '';
       if (r.status === 401 && !renovado) { renovado = true; await acceso(true); continue; }
@@ -77,6 +77,18 @@ export function abrirDrive({ acceso, conocidas, pausa = 1000 }) {
     const f = await r.json(); if (f.sha256Checksum && f.sha256Checksum !== h) throw new Error('Drive: el ticket ha llegado cambiado');
     return undefined;
   }
-  return { numeroDeTicket, subirTicket, traer, llevar: (caja) => poner(`caja_${caja.aparato}.json`, caja), dejarCopia: (caja, yo) => poner(`copia_${caja.aparato}.${yo}.json`, caja),
+  // Los archivos originales, en paquetes cerrados (originales.js). Van en su carpeta y son de otro tipo: no se confunden con las cajas.
+  // Google puede guardarlos con otro tipo del que se le dice: se buscan también por el nombre.
+  const paquetes = async () => (await lista(`(mimeType = '${DE_PAQUETE}' or name contains 'archivos') and trashed = false`)).filter((f) => PAQUETE.test(f.name));
+  const bajarPaquete = async (id) => new Uint8Array(await (await pide(`${API}/${id}?alt=media`, { plazo: 180000 })).arrayBuffer());
+  async function subirPaquete(nombre, bytes, id = '') {
+    const h = await huella(bytes), sitio = await pide(`${SUBIR}${id ? `/${id}` : ''}?uploadType=resumable&fields=id,name,sha256Checksum`, { method: id ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': DE_PAQUETE },
+      body: JSON.stringify(id ? {} : { name: nombre, mimeType: DE_PAQUETE, parents: [await carpeta(ORIGINALES)] }) });
+    const r = await fetch(sitio.headers.get('Location'), { method: 'PUT', body: bytes, headers: { 'Content-Type': DE_PAQUETE }, signal: AbortSignal.timeout(180000) });
+    if (!r.ok) throw new Error(`Drive: no se ha subido el paquete ${r.status}`);
+    const f = await r.json(); if (f.sha256Checksum && f.sha256Checksum !== h) throw new Error('Drive: el paquete ha llegado cambiado');
+    return { id: f.id, sha256Checksum: h };
+  }
+  return { numeroDeTicket, subirTicket, paquetes, bajarPaquete, subirPaquete, traer, llevar: (caja) => poner(`caja_${caja.aparato}.json`, caja), dejarCopia: (caja, yo) => poner(`copia_${caja.aparato}.${yo}.json`, caja),
     cuenta: async () => (await (await pide(QUIEN)).json()).user?.emailAddress ?? '' };
 }

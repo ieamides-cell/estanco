@@ -56,8 +56,10 @@ export const cortes = (v) => lista(v, 'corte').filter((c) => !c.varios).sort((a,
 
 // El día en que se paga y ya está el corte cero, si la siguiente saca aún no está apuntada: no es que la cuenta esté mal, es que empieza otra.
 export function recienPagada(d, v) {
-  const c = d.saca ? null : cortes(v)[0]?.datos;
-  return c && c.pagada.slice(0, 10) === d.ahora.slice(0, 10) ? c : null;
+  if (d.saca) return null;
+  const c = cortes(v)[0]?.datos, hoy = (x) => x?.slice(0, 10) === d.ahora.slice(0, 10); if (hoy(c?.pagada)) return c;
+  // El libro de 2027 también puede traer la saca pagada y el dinero contado después: es lo mismo que el corte cero hecho aquí.
+  return d.conLibro && hoy(d.pagada) && d.recuento?.importe != null && d.recuento.cuando >= d.pagada ? { saca: d.pagada.slice(0, 10), pagada: d.pagada } : null;
 }
 
 // Bancos y huchas del último corte: valen hasta que llegue un archivo más nuevo. Lo que se dejó en blanco falta hasta entonces.

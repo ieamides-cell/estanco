@@ -4,6 +4,7 @@ import { euros, corta, larga, dia } from './dinero.js';
 import { vigentes } from './archivos.js';
 import { plano } from './leer.js';
 import { apuntesDe, huecos, nombreBanco } from './movimientos.js';
+import { listaFacturas } from './logista.js';
 import { el, boton } from './apuntar.js';
 
 const suma = (xs) => xs.reduce((s, x) => s + x, 0);
@@ -33,11 +34,11 @@ let modo = 'ventas', cual = null, cuantos = CUANTOS, ctx = null;
 const linea = (t, i, nota, clase = '') => { const li = el('li', clase), a = el('div', 'linea'), n = el('div'); n.append(el('div', '', t)); if (nota) n.append(el('small', '', nota)); a.append(n, el('strong', '', euros(i))); li.append(a); return li; };
 
 export function pintarLibro(lecturas) {
-  ctx = lecturas; const s = $('libro'), sitio = $('filasLibro'), dias = lecturas ? diasRepartidos(lecturas) : [], bancos = lecturas ? apuntesDe(lecturas) : new Map();
-  s.hidden = !dias.length && !bancos.size; sitio.replaceChildren(); $('resumenLibro').textContent = ''; if (s.hidden) return;
-  if (modo === 'ventas' ? !dias.length : !bancos.has(modo)) { modo = dias.length ? 'ventas' : [...bancos.keys()][0]; cual = null; } if (!dias.includes(cual)) [cual = null] = dias;
+  ctx = lecturas; const s = $('libro'), sitio = $('filasLibro'), dias = lecturas ? diasRepartidos(lecturas) : [], bancos = lecturas ? apuntesDe(lecturas) : new Map(), facturas = lecturas ? listaFacturas([...vigentes(lecturas).values()]) : [];
+  s.hidden = !dias.length && !bancos.size && !facturas.length; sitio.replaceChildren(); $('resumenLibro').textContent = ''; if (s.hidden) return;
+  if (modo === 'ventas' ? !dias.length : modo === 'facturas' ? !facturas.length : !bancos.has(modo)) { modo = dias.length ? 'ventas' : [...bancos.keys()][0] ?? 'facturas'; cual = null; } if (!dias.includes(cual)) [cual = null] = dias;
   const nota = (t, clase = 'nota') => sitio.append(el('p', clase, t)), mira = (m) => { modo = m; cuantos = CUANTOS; pintarLibro(ctx); $('filasLibro').querySelector(`[data-modo="${m}"]`)?.focus(); }, bs = el('div', 'botones');
-  for (const [m, t] of [...(dias.length ? [['ventas', 'Ventas']] : []), ...[...bancos.keys()].map((c) => [c, `Banco ···${c}`])]) { const b = boton(t, () => mira(m), `corto${m === modo ? ' puesto' : ''}`); b.dataset.modo = m; b.setAttribute('aria-pressed', m === modo); bs.append(b); }
+  for (const [m, t] of [...(dias.length ? [['ventas', 'Ventas']] : []), ...[...bancos.keys()].map((c) => [c, `Banco ···${c}`]), ...(facturas.length ? [['facturas', 'Logista']] : [])]) { const b = boton(t, () => mira(m), `corto${m === modo ? ' puesto' : ''}`); b.dataset.modo = m; b.setAttribute('aria-pressed', m === modo); bs.append(b); }
   $('resumenLibro').textContent = dias.length ? `Ventas hasta el ${corta(dias[0])}` : ''; sitio.append(bs); const ol = el('ul');
   if (modo === 'ventas') {
     const elige = el('select'); elige.setAttribute('aria-label', 'Qué día'); elige.append(...dias.map((f) => Object.assign(el('option', '', M(larga(f))), { value: f }))); elige.value = cual;
@@ -49,6 +50,11 @@ export function pintarLibro(lecturas) {
     else nota(r.dif === 0 ? 'Coincide con los cierres de caja.' : 'No tengo los cierres de caja de ese día: no lo he podido comprobar.');
     if (r.aMedias) nota('El informe se sacó ese mismo día: puede no estar entero.', 'aviso');
     return;
+  }
+  if (modo === 'facturas') {
+    ol.append(...facturas.slice(0, cuantos).map((f) => linea(f.que, f.importe, `Del ${corta(f.emision)} · ${f.dice}`))); sitio.append(ol);
+    if (facturas.length > cuantos) sitio.append(boton('Ver más', () => { cuantos += 50; pintarLibro(ctx); }, 'suave'));
+    nota('Aquí solo están las facturas que se han bajado. Si se ha pagado o no, lo dicen el corte cero y el banco.'); return;
   }
   const xs = bancos.get(modo), faltan = huecos(xs), ultimos = xs.slice(-cuantos).reverse(), u = xs.at(-1);
   nota(`${xs.length} movimientos, del ${corta(xs[0].dia)} al ${corta(u.dia)}. Saldo después del último: ${euros(u.saldo)}.`);

@@ -2,10 +2,12 @@
 import { juntar, SITIOS } from './saca.js';
 import { vivos } from './mano.js';
 import { verCorte, QUEDA } from './corte.js';
+import { actualDe } from './actuales.js';
 import { vigentes, turnoDe, claseDe, nombreClase, CLASES, ENTRAN, aLocal } from './archivos.js';
 import { dia, sumarDias } from './dinero.js';
 import { apuntesDe, nombreBanco } from './movimientos.js';
 import { REPARTO, reparto, diasRepartidos } from './libro.js';
+import { gastos, dicePista } from './gastos.js';
 
 const local = (t) => (t?.endsWith('Z') ? aLocal(new Date(t)) : t);
 const puesta = (t) => { const l = local(t); return `${+l.slice(8, 10)}/${+l.slice(5, 7)}/${l.slice(0, 4)}`; };
@@ -103,7 +105,12 @@ function deArchivos({ lecturas, ajustes, d }) {
   const cuentas = apuntesDe(todas), dias = diasRepartidos(todas).reverse();
   pon('Movimientos del banco', 'Cuenta (4 últimas cifras)|Apunte|Día:dia|Qué es|Importe:euros|Saldo:euros|Archivo del:momento', [...cuentas].flatMap(([c, xs]) => xs.map((x) => [c, x.n, x.dia, nombreBanco(x.clase, x.importe), x.importe, x.saldo, x.cuando])));
   pon('Ventas repartidas', `Día:dia|${REPARTO.map(([, t]) => `${t}:euros`).join('|')}|Sin grupo:euros|Vendido en la tienda:euros|Tabaco a las máquinas:euros|Diferencia con los cierres:euros`, dias.map((f) => { const r = reparto(todas, f); return [f, ...REPARTO.map(([k]) => r.por[k]), r.raras.reduce((s, [, i]) => s + i, 0), r.total, r.maquinas, r.dif]; }));
-  pon('Números de los Excel', 'Actual desde:dia|Libro|Clave|Concepto|Día:dia|Hora|Importe:euros|Cómo se sabe|Dónde|Caso|Estado|Código|¿Vale?', son('actuales').flatMap((l) => l.datos.filas.map((f) => [l.datos.actual, f.libro, f.clave, f.texto, f.dia, f.hora, f.importe, f.sabe, f.donde, f.caso, f.estado, f.codigo, vale(l)])));
+  pon('Facturas de Logista', 'Número|De quién|Qué es|Fecha:dia|Vence:dia|Importe:euros|Cómo se paga', valen('factura').map(({ datos: f }) => [f.numero, f.quien, uno({ mercancia: 'Pedido', recargas: 'Recargas', otros: f.importe < 0 ? 'Abono' : 'Otros cargos', recibo: 'Factura' }, f.que), f.emision, f.vence, f.importe, f.que === 'recibo' ? 'La cobra el banco' : 'Con la saca']));
+  pon('Dentro de las máquinas', 'Máquina|Día:dia|Producto|Paquetes|Precio:euros|Suma:euros', valen('existencias').flatMap(({ datos: m }) => m.ps.map(([nombre, n, pvp]) => [m.maquina, m.dia, nombre, n, pvp, n * pvp])));
+  const g = gastos(todas, { movs: d.movs }), aQuien = { estanco: 'Del estanco', casa: 'De casa' };
+  pon('Gastos y casa', 'Día:dia|De quién|Qué es|Importe:euros|De dónde sale|¿Cuenta?', [...g.hechos.map((x) => [x.dia, aQuien[x.de], x.texto, x.importe, x.nota, x.genero ? 'No es dinero: género de la tienda' : 'Sí']), ...g.dudosos.map((x) => [x.dia, aQuien[x.de], x.texto, x.importe, x.nota, 'No: por confirmar']), ...g.sin.map((x) => [x.dia, null, x.texto, x.importe, x.nota, `No: ${dicePista(x) || 'falta decir qué es'}`])].sort((a, b) => a[0].localeCompare(b[0])));
+  const buena = actualDe(todas)?.id;
+  pon('Números dados por buenos', 'Actual desde:dia|Libro|Clave|Concepto|Día:dia|Hora|Importe:euros|Cómo se sabe|Dónde|Caso|Estado|Código|¿Vale?', son('actuales').flatMap((l) => l.datos.filas.map((f) => [l.datos.actual, f.libro, f.clave, f.texto, f.dia, f.hora, f.importe, f.sabe, f.donde, f.caso, f.estado, f.codigo, l.id === buena ? 'Sí' : 'No. Hay uno más nuevo'])));
   const veces = (n, a, b) => `${n} ${n === 1 ? a : b}`;
   pon('Otros archivos', 'Qué es|Desde:dia|Hasta:dia|Dato|Importe:euros|Leído el:momento|¿Vale?', [
     ...son('caja0').map((l) => ['Caja 0, a cuenta de cliente', dia(l.datos.desde), null, null, l.datos.importe, local(l.leido), vale(l)]), ...son('perdidas').map((l) => ['Ventas perdidas de las máquinas', l.datos.desde, l.datos.hasta, veces(l.datos.veces, 'vez', 'veces'), null, local(l.leido), vale(l)]),

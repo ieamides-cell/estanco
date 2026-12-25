@@ -3,7 +3,7 @@ import { atenderCompartido, borrarCompartido, olvidarCompartido } from './compar
 import { loDeMedias, traerMedias, prepararMedias } from './medias.js';
 import { aCentimos, euros, corta, larga, dia, sumarDias } from './dinero.js';
 import { calcular, juntar, loQueFalta } from './saca.js';
-import { vivos, aMano, dato, previsto } from './mano.js';
+import { vivos, aMano, dato, previsto, festivo, abiertoAntes } from './mano.js';
 import { el, pintarMano, abrirLoQueFalta, abrirFila, olvidarMano, contador } from './apuntar.js';
 import { pintarMirar, olvidarMirar, diceDiferencia, diceRacha } from './mirar.js';
 import { diferencias } from './camino.js';
@@ -20,6 +20,8 @@ import { pintarGemelos } from './gemelos.js';
 import { fotoDe, ponerFotos, pintarDesde, olvidarDesde } from './desde.js';
 import { pintarDeja, olvidarDeja } from './deja.js';
 import { pintarLibro, olvidarLibro } from './libro.js';
+import { pintarMaquinas, olvidarMaquinas } from './maquinas.js';
+import { pintarGastos, olvidarGastos } from './gastos.js';
 import { prepararQuien, pintarQuien, ponQuien, pedirQuien, quienHecho, olvidarQuien } from './quien.js';
 import { personas } from './personas.js';
 import { PROGRAMA, pintarVersion, vigilarVersion, ponerNueva } from './version.js';
@@ -32,7 +34,7 @@ import * as puerta from './puerta.js';
 import { viajar } from './viaje.js';
 import { parientes, probar, abrirConNueva, yaNoVale, recerrar } from './mudanza.js';
 import { hacerCopia, leerCopia, abrirCopia, llavesDe, fecha } from './copia.js';
-import { pintarRespaldo, olvidarRespaldo, resumen } from './respaldo.js';
+import { pintarRespaldo, olvidarRespaldo, copiarOriginales, resumen } from './respaldo.js';
 import { pintarEntrada, pintarConexion, llegar, decirConexion, olvidarConexion } from './conexion.js';
 import { pintarTickets, subirTickets, olvidarTickets, coger } from './foto.js';
 import { pintarAparatos, olvidarAparatos, avisarAparatos, yaSubido, nombreDe, momento } from './aparatos.js';
@@ -99,7 +101,7 @@ async function alDia() {
     if (maestra !== m || r.cambios) return false;
     const hora = new Date();
     await almacen.guardarAjuste('alDia', hora.toISOString());
-    pintar(r.sinAbrir ? `Al día, pero ${r.sinAbrir === 1 ? 'un aparato no se puede leer: tiene' : `${r.sinAbrir} aparatos no se pueden leer: tienen`} otra contraseña o su caja está dañada` : null); yaSubido(); subirTickets();
+    pintar(r.sinAbrir ? `Al día, pero ${r.sinAbrir === 1 ? 'un aparato no se puede leer: tiene' : `${r.sinAbrir} aparatos no se pueden leer: tienen`} otra contraseña o su caja está dañada` : null).then(copiarOriginales); yaSubido(); subirTickets();
     return true;
   } catch (e) { pintar(e.dicho ? e.message : 'Sin conexión. Se ve lo último guardado en este aparato'); return false; }
 }
@@ -175,8 +177,8 @@ const manuales = () => (deVerdad() ? contenidos().flatMap((c) => c.manuales ?? [
 // Lo puesto a mano y, además, las fiestas del calendario.
 const sabido = () => conBases(conFiestas(vivos(manuales()), lecturas()));
 const datos = () => { const ahora = aLocal(new Date()); return deVerdad() ? juntarTodo(aMano(base(), manuales(), ahora.slice(0, 10), sabido()), lecturas(), sabido(), ahora) : base(); };
-// Los números vienen de los Excel: entonces no se piden los archivos de la mañana (S32).
-const conExcel = () => deVerdad() && Boolean(actualDe(lecturas()));
+// Los números vienen de los Excel: entonces no se piden los archivos de la mañana (S32). Con el libro de 2027 sí: el día a día lo ponen ellos.
+const conLibro = () => deVerdad() && Boolean(actualDe(lecturas())?.datos.libro), conExcel = () => deVerdad() && Boolean(actualDe(lecturas())) && !conLibro();
 const apuntes = () => contenidos().flatMap((c) => c.apuntes).filter((a) => a.creado >= (base()?.empezado ?? ''));
 const EMPEZAR = { ajustes: { turnos: [{ nombre: 'mañana', abre: '09:30', cierra: '14:30' }, { nombre: 'tarde', abre: '17:00', cierra: '21:00' }], cerrado: [0] } };
 
@@ -199,11 +201,11 @@ async function pintar(estado) {
   aviso('estado', estado ?? (!puerta.hayAlmacen ? 'Guardado solo en este aparato' : cuando ? `Al día a las ${new Date(cuando).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}` : 'Sin poner al día todavía'));
   ponerBoton(); document.querySelector('#barra [data-ir=archivos]').hidden = conExcel();
   $('formApunte').hidden = $('entrada').hidden = !d; $('mano').hidden = !deVerdad();
-  $('cinta').textContent = !d ? 'PRUEBA' : deVerdad() ? 'PRUEBA · Tus datos. Mandan los Excel' : 'PRUEBA · Datos inventados';
+  $('cinta').textContent = !d ? 'PRUEBA' : deVerdad() ? `PRUEBA · Tus datos. ${conLibro() ? 'Manda el libro de 2027' : 'Mandan los Excel'}` : 'PRUEBA · Datos inventados';
   pintarTickets({ vivas: () => (maestra ? [{ familia: llave.familia, maestra }, ...familia.antes] : []), recordar: async (q) => { if (mia && mia.quien !== q) { mia.quien = q; await guardarMia(); } } });
   pintarQuien({ persona: mia.persona, ultimo: mia.quien, nombres: personas(contenidos()), verdad: deVerdad(), guardar: async (n) => { mia.persona = n; await guardarMia(); await pintar(); ponerAlDia(); } });
   if (!d) { // Aparato recién conectado: sin datos no se enseña ninguna cifra
-    pintarMirar(null); pintarMargen(null); pintarHoy(null); pintarDonde(null); pintarMotor(null); pintarUltimo(null); pintarDesde(null); pintarGemelos(null); pintarDeja(null); pintarLibro(null);
+    pintarMirar(null); pintarMargen(null); pintarHoy(null); pintarDonde(null); pintarMotor(null); pintarUltimo(null); pintarDesde(null); pintarGemelos(null); pintarDeja(null); pintarMaquinas(null); pintarGastos(null); pintarLibro(null);
     for (const i of ['titulo', 'sin', 'fecha']) $(i).textContent = ''; for (const i of ['lineas', 'segun', 'avisos']) $(i).replaceChildren(); $('avisos').hidden = true;
     $('cifra').textContent = 'Aún no han llegado los datos'; $('cifra2').textContent = puerta.hayAlmacen ? 'Saldrán cuando este aparato se ponga al día con los demás' : 'Este aparato no está conectado con los demás'; return;
   }
@@ -217,14 +219,14 @@ async function pintar(estado) {
   $('cifra2').textContent = ya ? tengo ? `Hay ${euros(r.total('hay', 'normal'))} para la siguiente. El corte cero, hecho` : 'Y el corte cero, hecho. Lo que entre desde ahora es para la siguiente' : falta ? `No se sabe: ${loQueFalta(r.incompleta)}` : r.poco === r.normal ? 'No queda ninguna venta por esperar' : `${dice(r.poco)} si se vende poco`;
   const sin = [dice(r.normalSin).toLowerCase()];
   if (r.poco !== r.normal) sin.push(r.normalSin >= 0 && r.pocoSin >= 0 ? euros(r.pocoSin) : dice(r.pocoSin).toLowerCase());
-  // Lo de la saca siguiente lo traen los Excel. Lo demás que falte se dice igual.
-  const deEsta = ya && conExcel() && !d.saca ? r.incompleta.filter((t) => !['Cuánto es la saca y qué día', 'Previsión de ventas'].includes(t)) : null;
-  $('sin').textContent = deEsta ? `Cuando los Excel traigan la próxima saca, aquí saldrá cuánto falta.${deEsta.length ? ` Además falta saber: ${loQueFalta(deEsta)}` : ''}` : ya ? `Para la siguiente falta saber: ${loQueFalta(r.incompleta)}` : falta ? '' : `Sin huchas ni banco: ${sin.join(' y ')}. Lo que se cobre por Bizum no estará en efectivo`;
+  // Lo de la saca siguiente lo traen los Excel, o el libro. Lo demás que falte se dice igual.
+  const deEsta = ya && (conExcel() || conLibro()) && !d.saca ? r.incompleta.filter((t) => !['Cuánto es la saca y qué día', 'Previsión de ventas'].includes(t)) : null;
+  $('sin').textContent = deEsta ? `Cuando ${conLibro() ? 'el libro traiga' : 'los Excel traigan'} la próxima saca, o lleguen sus facturas, aquí saldrá cuánto falta.${deEsta.length ? ` Además falta saber: ${loQueFalta(deEsta)}` : ''}` : ya ? `Para la siguiente falta saber: ${loQueFalta(r.incompleta)}` : falta ? '' : `Sin huchas ni banco: ${sin.join(' y ')}. Lo que se cobre por Bizum no estará en efectivo`;
   // Con cada máquina y sin ninguna: no siempre da tiempo a recogerlas todas.
   $('segun').replaceChildren(...(falta ? [] : r.segun).map((s) => { const li = el('li', 'linea'), t = el('span', '', s.texto); for (const m of s.con.length === 1 ? s.con : []) { const c = deVerdad() && dato(vivos(manuales()), `como|${m}`)?.texto; if (c) t.append(el('small', '', c)); } const n = el('span', '', dice(s.normal).toLowerCase()); if (s.poco !== s.normal) n.append(el('small', '', `${dice(s.poco).toLowerCase()} si se vende poco`)); li.append(t, n); return li; }));
-  const x = d.excel?.desde, ultima = deVerdad() ? lecturas().filter((l) => !['actuales', ...(x ? ['calendario', 'super'] : [])].includes(l.tipo) && !(x && l.cuando <= d.excel.hasta)).map((l) => l.cuando).sort().at(-1) : d.ahora;
+  const suyo = conLibro() ? actualDe(lecturas()).cuando : null, x = suyo ?? d.excel?.desde, ultima = deVerdad() ? lecturas().filter((l) => !['actuales', ...(x ? ['calendario', 'super'] : [])].includes(l.tipo) && !(x && !suyo && l.cuando <= d.excel.hasta)).map((l) => l.cuando).sort().at(-1) : d.ahora;
   // Siempre a la vista, de qué fecha son los números.
-  $('fecha').textContent = [x && `Excel del ${corta(x)} a las ${x.slice(11)}`, ultima ? `${x ? 'archivos' : 'Datos'} del ${corta(ultima)} a las ${ultima.slice(11)}` : x ? '' : 'Sin archivos todavía'].filter(Boolean).join(' · ');
+  $('fecha').textContent = [x && `${suyo ? 'Libro' : 'Excel'} del ${corta(x)} a las ${x.slice(11)}`, ultima ? `${x ? 'archivos' : 'Datos'} del ${corta(ultima)} a las ${ultima.slice(11)}` : x ? '' : 'Sin archivos todavía'].filter(Boolean).join(' · ');
   $('actuales').hidden = !deVerdad(); if (deVerdad()) pintarCarpeta(actualDe(lecturas()), d.excel);
   const { tuyos, excel: suyos } = repartirAvisos(r.avisos, d.avisosExcel);
   const rojos = tuyos.filter((x) => !x.startsWith(`Falta la caja del ${corta(dia(d.ahora))},`)); // la de hoy ya está en «Lo de hoy»
@@ -243,20 +245,20 @@ async function pintar(estado) {
   pintarMargen({ d, r, apuntes: apuntes(), preve }, () => ir('ensayo'));
   pintarMirar({ d, r, apuntes: apuntes(), preve, lecturas: deVerdad() ? lecturas() : [], ajustes: d.ajustes, hoy: dia(d.ahora) });
   $('ponerFalta').hidden = !(falta && deVerdad()) || deEsta?.length === 0;
-  if (deVerdad()) pintarMano({ v: sabido(), d, r, lecturas: lecturas(), hoy: dia(d.ahora), ahora: d.ahora, guardar: guardarMano, nuevoId, apartar });
+  if (deVerdad()) pintarMano({ v: sabido(), d, r, lecturas: lecturas(), hoy: dia(d.ahora), ahora: d.ahora, reloj: () => aLocal(new Date()), guardar: guardarMano, nuevoId, apartar });
   ponerTurnos(d); ponerFaltan();
   const cal = { hoy: dia(d.ahora), v: deVerdad() ? sabido() : new Map(), cerrados: d.ajustes.cerrado, lecturas: deVerdad() ? lecturas() : [] };
   const motor = pintarMotor(deVerdad() ? { base: aMano(base(), manuales(), cal.hoy, cal.v), lecturas: cal.lecturas, v: cal.v, ahora: d.ahora, hoy: cal.hoy, apuntes: apuntes(), r } : null);
-  pintarHoy({ d, r, apuntes: apuntes(), v: cal.v, cal, motor, falta: deVerdad() && !conExcel() ? faltan(lecturas(), cal.hoy, base().ajustes, cal.v) : null }); pintarAgenda(cal); pintarDonde(deVerdad() ? { d, r, v: cal.v, ls: lecturas() } : null);
+  pintarHoy({ d, r, apuntes: apuntes(), v: cal.v, cal, motor, falta: deVerdad() && !conExcel() ? { ...faltan(lecturas(), cal.hoy, base().ajustes, cal.v), recoge: conLibro() } : null }); pintarAgenda(cal); pintarDonde(deVerdad() ? { d, r, v: cal.v, ls: lecturas() } : null);
   pintarGemelos(deVerdad() ? { v: cal.v, hoy: cal.hoy, guardar: guardarMano, quien: () => mia.persona || $('quienMano').value.trim() || mia.quien || 'Sin decir' } : null);
-  pintarDeja(deVerdad() ? cal : null); pintarLibro(deVerdad() ? lecturas() : null);
+  pintarDeja(deVerdad() ? cal : null); pintarMaquinas(deVerdad() ? { lecturas: lecturas(), ahora: d.ahora } : null); pintarGastos(deVerdad() ? lecturas() : null, d.movs); pintarLibro(deVerdad() ? lecturas() : null);
   guardarFotos(pintarDesde(deVerdad() ? fotoDe(d, r) : null));
   pintarUltimo(deVerdad() ? { contenidos: contenidos(), manuales: manuales(), apuntes: apuntes(), lecturas: lecturas(), ahora: new Date().toISOString(), hoy: cal.hoy } : null);
   pintarCambiada();
   pintarVersion(deVerdad() ? { cajas: [[aparato, mia], ...otras], yo: aparato, fuera: familia.fuera } : null);
   pintarAparatos({ yo: aparato, cajas: [[aparato, mia], ...otras], fuera: familia.fuera, viejas, google: puerta.conGoogle && puerta.hayAlmacen, cambiar: cambiarContrasena });
   pintarConexion(deVerdad(), async () => { await pintar(); }, ponerAlDia);
-  pintarRespaldo({ contenidos: contenidos(), familia: llave.familia, empezado: base()?.empezado, verdad: deVerdad(), copiar, marcar: marcarCopia, llaveDe,
+  pintarRespaldo({ contenidos: contenidos(), familia: llave.familia, empezado: base()?.empezado, verdad: deVerdad(), copiar, marcar: marcarCopia, llaveDe, con: () => ({ maestra, llave }),
     apuntada: (cuando) => contenidos().some((c) => c.copia?.cuando >= cuando),
     paraExcel: () => { const x = datos(), a = apuntes(); return { d: x, r: calcular(x, a), contenidos: contenidos(), apuntes: a, lecturas: lecturas(), manuales: manuales(), verdad: deVerdad() }; } });
   $('cuantos').textContent = contenidos().length === 1 ? 'Datos de 1 aparato' : `Datos de ${contenidos().length} aparatos`;
@@ -268,15 +270,18 @@ function pintarCambiada() {
   $('diceCambiada').textContent = `Se cambió en ${quien} el ${momento(cuando)}. Escríbela aquí para seguir al día. No se pierde nada de lo apuntado.`;
 }
 
+// Con el reloj por detrás del día en que se empezó, lo apuntado no contaría y nadie se enteraría.
+const relojMal = () => (deVerdad() && new Date().toISOString() < base().empezado ? 'La fecha o la hora de este aparato va atrasada. Ponla en automático y guarda otra vez' : null);
 // Lo puesto a mano: cada cambio dice a cuáles sustituye. Lo anterior se conserva.
 async function guardarMano(cambios, quien) {
+  const malo = relojMal(); if (malo) return malo;
   const v = vivos(manuales()), creado = new Date().toISOString();
   for (const [clave, datos] of cambios) {
     const x = v.get(clave);
     if (x ? x.distintos.length === 1 && JSON.stringify(x.distintos[0].datos) === JSON.stringify(datos) : datos === null) continue;
     (mia.manuales ??= []).push({ id: nuevoId(), clave, datos, quien, antes: x?.ids ?? [], creado });
   }
-  mia.quien = quien; await guardarMia(); await pintar(); ponerAlDia();
+  mia.quien = quien; await guardarMia(); await pintar(); ponerAlDia(); return null;
 }
 
 // Los Excel buenos: si en la carpeta hay unos nuevos, se leen solos y sus cifras van a los demás aparatos con lo de este.
@@ -290,20 +295,22 @@ let vueltas = Promise.resolve();
 async function leerExcel(pidiendo = false) { const p = vueltas.then(() => unaVuelta(pidiendo)); vueltas = p.catch(() => {}); if (await p) await ponerAlDia(); }
 async function unaVuelta(pidiendo) {
   if (!maestra || !deVerdad()) return;
-  const m = maestra, { libros: l, calendario: c, dia: xs = [] } = await mirarCarpeta(pidiendo, lecturas(), base().ajustes.turnos) ?? {}; if (maestra !== m || !mia) return;
+  const m = maestra, { libros = [], calendario: c, dia: xs = [] } = await mirarCarpeta(pidiendo, lecturas(), base().ajustes.turnos) ?? {}; if (maestra !== m || !mia) return;
   if (c) await soloUna(c); if (maestra !== m || !mia) return;
   // Los archivos descargados de cada día. Otro aparato puede haberlos traído mientras.
   const tengo = new Set(lecturas().map((x) => x.id)), entran = xs.filter((x) => !tengo.has(x.id));
-  if (entran.length) { (mia.lecturas ??= []).push(...entran); await guardarMia(); if (maestra !== m || !mia) return; await pintar(); if (!l) ponerAlDia(); }
+  if (entran.length) { const fotos = new Set(entran.filter((x) => x.tipo === 'existencias').map((x) => x.clave)); mia.lecturas = [...(mia.lecturas ?? []).filter((x) => !fotos.has(x.clave)), ...entran]; await guardarMia(); if (maestra !== m || !mia) return; await pintar(); if (!libros.length) ponerAlDia(); }
   // De los de antes se guarda uno: los Excel antiguos siguen en su carpeta.
-  if (l && !lecturas().some((x) => x.id === l.id)) {
+  const otros = libros.filter((l) => !lecturas().some((x) => x.id === l.id));
+  for (const l of otros) {
     const mios = (mia.lecturas ??= []).filter((x) => x.tipo === 'actuales').sort((a, b) => a.leido.localeCompare(b.leido)).slice(0, -1);
-    mia.lecturas = [...mia.lecturas.filter((x) => !mios.includes(x)), l]; await guardarMia(); await pintar(); return true;
+    mia.lecturas = [...mia.lecturas.filter((x) => !mios.includes(x)), l];
   }
+  if (otros.length) { await guardarMia(); await pintar(); return true; }
   pintarCarpeta(actualDe(lecturas()), datos()?.excel); ponerBoton();
 }
 
-const TOCA = 'Toca «Actualizar» para ver si hay Excel nuevos.';
+const TOCA = 'Toca «Actualizar» para ver si hay números nuevos.';
 function ponerBoton() {
   $('actualizar').hidden = !(puerta.hayAlmacen || (deVerdad() && hayCarpeta()));
   const dice = $('avisoActualizar').textContent; if (faltaPermiso() ? !dice : dice === TOCA) aviso('avisoActualizar', faltaPermiso() ? TOCA : '', true);
@@ -315,13 +322,14 @@ async function actualizarTodo() {
   b.disabled = true; b.textContent = 'Actualizando…'; aviso('avisoActualizar');
   try { await leerExcel(true); alDia = await ponerAlDia(); if (maestra === m && await ponerNueva()) return; carpeta = await estadoCarpeta(); } catch (e) { console.error(e); } finally { b.disabled = false; b.textContent = 'Actualizar'; }
   if (maestra !== m) return;
-  const l = actualDe(lecturas()), { texto, bien } = diceActualizar({ ...carpeta, ...loLeido(), nuevo: Boolean(l) && l.id !== antes, de: l && (datos()?.excel?.desde ?? l.datos.actual), conectado: puerta.hayAlmacen, alDia });
+  const l = actualDe(lecturas()), { texto, bien } = diceActualizar({ ...carpeta, ...loLeido(), libro: conLibro(), nuevo: Boolean(l) && l.id !== antes, de: l && (conLibro() ? l.cuando : datos()?.excel?.desde ?? l.datos.actual), conectado: puerta.hayAlmacen, alDia });
   aviso('avisoActualizar', texto, bien);
 }
 
 function ponerFaltan() {
-  $('empezar').hidden = deVerdad(); $('faltan').hidden = !deVerdad() || conExcel(); $('entradaNota').hidden = !conExcel();
-  $('entradaTitulo').textContent = conExcel() ? 'Meter un archivo suelto' : 'Meter los archivos de la mañana';
+  $('empezar').hidden = deVerdad(); $('faltan').hidden = !deVerdad() || conExcel(); $('entradaNota').hidden = !(conExcel() || conLibro());
+  $('entradaNota').textContent = conLibro() ? 'Toca «Recoger lo de hoy» en el escritorio del ordenador y después «Actualizar» aquí. Esto es solo por si hay que meter alguno a mano.' : 'No hace falta: los números vienen de los Excel. Esto es solo por si alguna vez hay que meter un archivo aparte.';
+  $('entradaTitulo').textContent = conExcel() ? 'Meter un archivo suelto' : conLibro() ? 'Archivos de la mañana' : 'Meter los archivos de la mañana';
   if (!deVerdad() || conExcel()) return;
   const { cuenta, resto } = faltan(lecturas(), aLocal(new Date()).slice(0, 10), base().ajustes, sabido());
   $('faltanTitulo').textContent = cuenta.length + resto.length ? cuenta.length + resto.length === 1 ? 'Falta 1 archivo de esta mañana' : `Faltan ${cuenta.length + resto.length} archivos de esta mañana` : 'Están todos los archivos de esta mañana';
@@ -348,14 +356,21 @@ async function meter(archivos) {
   return res;
 }
 
-// Turnos que se pueden apuntar: de hoy hacia atrás, hasta el día del recuento.
+// Turnos que se pueden apuntar: de hoy hacia atrás, hasta el día del recuento. Un turno que hoy no ha empezado no se puede haber contado; una hora antes ya sale, por si se abre pronto.
+// Se propone el último que se ha cerrado, o está a punto. Lo que elija la persona se respeta, y desde que toca la casilla para contar no se cambia: contar lleva un rato y el reloj sigue.
+let propuesto = null;
 function ponerTurnos(d) {
-  const s = $('turno'), antes = s.value, ops = [], hoy = dia(d.ahora);
+  const s = $('turno'), antes = s.value, ops = [], hoy = dia(d.ahora), T = d.ajustes.turnos, v = sabido(), yaPasa = (hora) => `${hoy}T${hora}` <= new Date(Date.parse(`${d.ahora}Z`) + 36e5).toISOString().slice(0, 16);
   for (let f = hoy; f >= (d.recuento ? d.recuento.ultima?.dia ?? d.recuento.sinAyer ?? dia(d.recuento.cuando) : sumarDias(hoy, -6)); f = sumarDias(f, -1)) {
-    for (const { nombre } of d.ajustes.turnos) ops.push([`${f}|${nombre}`, `${f === hoy ? 'Hoy' : f === sumarDias(hoy, -1) ? 'Ayer' : larga(f)}, ${nombre}`]);
+    for (const { nombre, abre } of T) if (f !== hoy || !abre || yaPasa(abre)) ops.push([`${f}|${nombre}`, `${f === hoy ? 'Hoy' : f === sumarDias(hoy, -1) ? 'Ayer' : larga(f)}, ${nombre}`]);
   }
+  if (!ops.length) ops.push([`${hoy}|${T[0].nombre}`, `Hoy, ${T[0].nombre}`]);
   s.replaceChildren(...ops.map(([v, x]) => { const o = el('option', '', x); o.value = v; return o; }));
-  if (ops.some(([v]) => v === antes)) s.value = antes;
+  const hay = (x) => ops.some(([y]) => y === x); if (hay(antes)) s.value = antes;
+  const cerrado = (d.ajustes.cerrado ?? []).includes(new Date(`${hoy}T12:00Z`).getUTCDay()) || festivo(hoy, v), suyo = cerrado ? null : T.filter((t) => t.cierra && yaPasa(t.cierra)).at(-1);
+  const toca = suyo ? `${hoy}|${suyo.nombre}` : `${abiertoAntes(hoy, d.ajustes.cerrado, v)}|${T.at(-1).nombre}`;
+  if (hay(antes) && (s.dataset.elegido || antes !== propuesto || $('importe').value)) return;
+  propuesto = hay(toca) ? toca : ops[0][0]; s.value = propuesto;
 }
 
 async function entrar(estado) {
@@ -407,9 +422,10 @@ async function guardarFotos(f) {
   try { const x = await guarda(m, new TextEncoder().encode(JSON.stringify(f)), 'fotos'); if (maestra === m) await almacen.guardarAjuste('fotos', x); } catch (e) { console.error(e); }
 }
 function bloquear() {
+  propuesto = $('turno').value; delete $('turno').dataset.elegido;
   apartar(); olvidarCompartido();
   soltar?.(); soltar = null; puerta.cerrar(); olvidarConexion(); $('conectarAbrir').hidden = true; olvidarAparatos(); olvidarRespaldo(); olvidarTickets(); olvidarCarpeta(); aviso('recuperado', '', true); $('formCambiada').hidden = true; $('formCambiada').reset(); aviso('avisoCambiada'); familia = null; cambios = []; viejas = [];
-  cierre = null; maestra = null; mia = null; otras = new Map(); olvidarMano(); olvidarMirar(); pintarMargen(null); pintarHoy(null); olvidarAgenda(); olvidarDonde(); olvidarMotor(); olvidarUltimo(); olvidarDesde(); olvidarDeja(); olvidarLibro(); pintarGemelos(null); pintarVersion(null); olvidarQuien(); contar.vaciar(); $('cajaMotivo').replaceChildren(); $('cajaMotivo').hidden = true;
+  cierre = null; maestra = null; mia = null; otras = new Map(); olvidarMano(); olvidarMirar(); pintarMargen(null); pintarHoy(null); olvidarAgenda(); olvidarDonde(); olvidarMotor(); olvidarUltimo(); olvidarDesde(); olvidarDeja(); olvidarMaquinas(); olvidarGastos(); olvidarLibro(); pintarGemelos(null); pintarVersion(null); olvidarQuien(); contar.vaciar(); $('cajaMotivo').replaceChildren(); $('cajaMotivo').hidden = true;
   for (const i of ['lineas', 'segun', 'leidos', 'faltanCuenta', 'faltanResto', 'faltanTitulo']) $(i).replaceChildren();
   for (const d of document.querySelectorAll('#principal details')) d.open = false;
   $('vistos').hidden = true;
@@ -563,6 +579,7 @@ function preguntarCual(ya, importe, quien) {
   return null;
 }
 
+$('formApunte').addEventListener('focusin', () => { $('turno').dataset.elegido = '1'; });
 const contar = contador($('importe')); $('importe').closest('.dos').after(contar);
 $('formApunte').addEventListener('submit', (ev) => {
   ev.preventDefault();
@@ -570,6 +587,7 @@ $('formApunte').addEventListener('submit', (ev) => {
     const importe = aCentimos($('importe').value), quien = $('quien').value.trim();
     if (importe === null) return aviso('avisoApunte', 'No entiendo el importe. Escríbelo así: 640,50');
     if (!quien) { pedirQuien('quien'); return aviso('avisoApunte', 'Di quién lo apunta'); }
+    const malo = relojMal(); if (malo) return aviso('avisoApunte', malo);
     const [f, turno] = $('turno').value.split('|');
     const ya = juntar(apuntes()).get(`${f}|${turno}`);
     // Dos importes distintos pueden ser buenos los dos, si se contó en momentos distintos: se pregunta y no se borra ninguno.
@@ -578,7 +596,7 @@ $('formApunte').addEventListener('submit', (ev) => {
     mia.quien = quien;
     mia.apuntes.push({ id: nuevoId(), dia: f, turno, importe, quien, motivo: otra ? vale : '', creado: new Date().toISOString(),
       ...(vale === 'antes' ? { corrige: [], vale: false } : { corrige: otra ? ya.apuntes.map((a) => a.id) : [] }) });
-    await guardarMia();
+    await guardarMia(); propuesto = $('turno').value; delete $('turno').dataset.elegido;
     quienHecho(); $('importe').value = ''; contar.vaciar(); apartar(); $('cajaMotivo').replaceChildren(); $('cajaMotivo').hidden = true;
     // Se dice ahora, y no antes de contar, para que nadie cuente sabiendo lo que tiene que salir.
     const difs = diferencias(datos(), apuntes()), suya = difs.find((x) => x.dia === f && (x.turno === turno || x.turno === 'todo el día'));
@@ -609,6 +627,15 @@ prepararCarpeta(leerExcel); prepararAgenda(guardarSuper); prepararQuien();
 prepararMedias((tipo) => abrirFila(tipo)?.scrollIntoView({ block: 'start' }), apartar);
 $('cerrar').addEventListener('click', bloquear);
 addEventListener('online', ponerAlDia);
+// Con la pantalla a la vista horas y horas, «hoy» y las horas se quedan viejos: se repinta cada diez minutos y al cambiar de día, si nadie está escribiendo.
+let pintada = '', turnosDe = '';
+setInterval(() => {
+  const ya = aLocal(new Date()), pasa = (t) => dia(ya) !== dia(t) || Date.parse(`${ya}Z`) - Date.parse(`${t}Z`) >= 6e5; pintada ||= ya; turnosDe ||= ya;
+  if (document.hidden || !deVerdad() || !maestra) return;
+  // Con el cursor en una casilla no se repinta, pero los turnos sí se ponen al día: si no, el de la tarde no saldría.
+  const donde = document.activeElement; if (donde?.matches('input, select, textarea')) { if (pasa(turnosDe) && donde.id !== 'turno') { turnosDe = ya; ponerTurnos(datos()); } return; }
+  if (pasa(pintada)) { pintada = turnosDe = ya; pintar(); }
+}, 60000);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { ocultaDesde = Date.now(); apartar(); }
   else if (maestra && ocultaDesde && Date.now() - ocultaDesde > MINUTOS_ABIERTA * 60000) bloquear();

@@ -123,7 +123,7 @@
   </section>
   <section class="hoja" id="motor" hidden>
     <details>
-      <summary>El motor ha cambiado las previsiones<small id="resumenMotor"></small></summary>
+      <summary>Han cambiado las previsiones<small id="resumenMotor"></small></summary>
       <div id="filasMotor"></div>
     </details>
   </section>
@@ -211,9 +211,21 @@
       <div id="filasDeja"></div>
     </details>
   </section>
+  <section class="hoja" id="maquinas" hidden>
+    <details>
+      <summary>Qué queda en las máquinas<small id="resumenMaquinas"></small></summary>
+      <div id="filasMaquinas"></div>
+    </details>
+  </section>
+  <section class="hoja" id="gastos" hidden>
+    <details>
+      <summary>Gastos del estanco y de casa<small id="resumenGastos"></small></summary>
+      <div id="filasGastos"></div>
+    </details>
+  </section>
   <section class="hoja" id="libro" hidden>
     <details>
-      <summary>Ventas y banco, día a día<small id="resumenLibro"></small></summary>
+      <summary>Ventas, banco y facturas de Logista<small id="resumenLibro"></small></summary>
       <div id="filasLibro"></div>
     </details>
   </section>
@@ -261,14 +273,14 @@
   </section>
   <section class="hoja" id="actuales" hidden>
     <details>
-      <summary>Números de los Excel<small id="resumenActuales" class="duda"></small></summary>
+      <summary><span id="tituloActuales">Números de los Excel</span><small id="resumenActuales" class="duda"></small></summary>
       <p id="diceActuales"></p>
       <button id="elegirCarpeta" type="button" class="suave" hidden>Elegir la carpeta de los Excel</button>
       <p id="notaActuales" class="nota"></p>
       <p id="avisoActuales" class="aviso" role="status"></p>
       <div id="paraExcel" hidden>
-        <h3>Para los chats de los Excel</h3>
-        <p class="nota">Tú no tienes que hacer nada. Lo arreglan ellos en los libros.</p>
+        <h3 id="tituloParaExcel">Para los chats de los Excel</h3>
+        <p class="nota" id="notaParaExcel"></p>
         <ul id="avisosExcel" class="nota"></ul>
       </div>
     </details>
@@ -276,7 +288,7 @@
   <section class="hoja" id="entrada" hidden>
     <details>
       <summary id="entradaTitulo">Meter los archivos de la mañana</summary>
-      <p id="entradaNota" class="nota" hidden>No hace falta: los números vienen de los Excel. Esto es solo por si alguna vez hay que meter un archivo aparte.</p>
+      <p id="entradaNota" class="nota" hidden></p>
       <label class="zona" for="archivos">Toca para elegirlos, todos juntos.<br>En el ordenador también puedes soltarlos aquí.</label>
       <input id="archivos" type="file" multiple>
       <p id="avisoEntrada" class="aviso" role="status"></p>
@@ -347,10 +359,15 @@
       <p id="diceCopia"></p>
       <button id="hacerCopia" type="button">Guardar una copia</button>
       <p class="nota">Pon antes el pincho y elígelo al guardar. El archivo va cerrado: solo se abre con la contraseña de ahora. No lleva los archivos originales de Strator, las máquinas y el banco, solo sus cifras.</p>
+      <p id="diceMios" class="nota" hidden></p>
       <button id="comprobarCopia" type="button" class="suave">Comprobar una copia</button>
       <input id="archivoComprobar" type="file" hidden>
       <button id="sacarExcel" type="button" class="suave">Sacar los datos a Excel</button>
       <p class="nota">El Excel no lleva contraseña: lo puede leer quien tenga el archivo. Lo que cambies en él no vuelve aquí.</p>
+      <div id="sitioRecuperar" hidden>
+        <button id="recuperarMios" type="button" class="suave">Recuperar los archivos de cada día</button>
+        <p class="nota">Solo si se ha roto el ordenador. Los baja de Drive a una carpeta vacía que elijas en este.</p>
+      </div>
       <p id="avisoCopia" class="aviso" role="status"></p>
     </details>
   </section>

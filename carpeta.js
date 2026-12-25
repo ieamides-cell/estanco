@@ -1,6 +1,6 @@
 // La carpeta de los Excel buenos, en el ordenador donde están. Se elige una vez y se mira sola al abrir y al poner al día.
 // Solo se lee. En el móvil no hay carpeta: sus cifras llegan del ordenador, como lo demás.
-import { leerActuales } from './actuales.js';
+import { leerActuales, leerLibro, actualDe } from './actuales.js';
 import { leerArchivos } from './archivos.js';
 import { leerDiario, leidosDe } from './diario.js';
 import { PROGRAMA } from './version.js';
@@ -29,22 +29,30 @@ async function mirar(pidiendo, lecturas, turnos) {
   if (dia) { const mal = dia.res.find((x) => x.estado === 'error'); leido.leidos += leidosDe(dia.res); leido.falloDia = dia.fallo || (dia.faltan.length ? `No encuentro «${dia.faltan[0]}», que estaba guardado. Díselo a Claude` : mal ? `«${mal.archivo}»: ${mal.texto}` : leido.falloDia); }
   if (dia) await almacen.guardarAjuste(VISTOS, { de: PROGRAMA, ids: pidiendo ? [...dia.vistos, ...dia.malos] : dia.vistos });
   // Ya leídos, los de ahora y los de antes: si los de esta carpeta son más antiguos que los de otro aparato, no se leen otra vez.
-  const r = await leerActuales(dame, [...lecturas.filter((l) => l.tipo === 'actuales').map((l) => l.id), vacios?.id]);
+  const otros = { calendario: nuevas.find((l) => l.tipo === 'calendario') ?? null, dia: dia?.nuevas ?? [] }, leidos = lecturas.filter((l) => l.tipo === 'actuales'), ids = leidos.map((l) => l.id);
+  // El libro de 2027 manda. Si ya se usaba y no aparece, no se vuelve a los Excel por las buenas: se dice y se sigue con lo último leído.
+  const lib = await leerLibro(dame, ids) ?? (actualDe(lecturas)?.datos.libro ? { fallo: 'No encuentro el libro de 2027 en la carpeta', libro: true } : null);
+  if (lib && (lib.fallo || (lib.lectura ?? leidos.find((l) => l.id === lib.igual))?.datos.filas.length)) { sabe.fallo = lib.fallo; sabe.libro = true; return { libros: lib.lectura ? [lib.lectura] : [], ...otros }; }
+  const r = await leerActuales(dame, [...ids, vacios?.id]);
   if (r.sinHoja) vacios = r;
-  sabe.fallo = r.fallo; sabe.sinHoja = vacios && (r.sinHoja || r.igual === vacios.id) ? vacios.actual : null; return { libros: r.lectura ?? null, calendario: nuevas.find((l) => l.tipo === 'calendario') ?? null, dia: dia?.nuevas ?? [] };
+  sabe.fallo = r.fallo; sabe.sinHoja = vacios && (r.sinHoja || r.igual === vacios.id) ? vacios.actual : null; 
+  return { libros: [lib?.lectura, r.lectura].filter(Boolean), ...otros };
 }
 // Lo nuevo que haya, o nada. De una en una: abrir y poner al día pueden coincidir.
-export const mirarCarpeta = (pidiendo, lecturas = [], turnos = []) => (ahora = ahora.then(() => mirar(pidiendo, lecturas, turnos)).catch((e) => { console.error(e); sabe.fallo = 'No se ha podido leer la carpeta de los Excel. ¿Sigue conectado el disco?'; return null; }));
+export const mirarCarpeta = (pidiendo, lecturas = [], turnos = []) => (ahora = ahora.then(() => mirar(pidiendo, lecturas, turnos)).catch((e) => { console.error(e); sabe.fallo = 'No se ha podido leer la carpeta de los datos. ¿Sigue conectado el disco?'; return null; }));
 
+// La carpeta, solo si ya se puede mirar. No pregunta nada.
+export async function carpetaAbierta() { const c = await almacen.leerAjuste(CLAVE); return c && await c.queryPermission({ mode: 'read' }) === 'granted' ? c : null; }
 export const hayCarpeta = () => Boolean(sabe.hay), faltaPermiso = () => Boolean(sabe.hay && sabe.permiso && sabe.permiso !== 'granted');
 // Cuando ya no se está mirando.
 export const estadoCarpeta = async () => { await ahora; return { ...sabe }; };
 // Lo que se dice al acabar de actualizar. `nuevo`: han entrado otros Excel. `de`: de qué día son los que hay.
-export function diceActualizar({ hay, permiso, fallo, sinHoja, nuevo, de, conectado, alDia, leidos, falloDia }) {
+export function diceActualizar({ hay, permiso, fallo, sinHoja, libro, nuevo, de, conectado, alDia, leidos, falloDia }) {
   const xs = [], punto = (t) => (/[.?]$/.test(t) ? t : `${t}.`); let bien = true; const mal = (t) => { xs.push(t); bien = false; };
-  if (hay && permiso !== 'granted') mal('No he podido abrir la carpeta de los Excel. Toca otra vez y, cuando pregunte, di que sí.');
-  else if (hay && fallo) mal(`${punto(fallo)}${de ? ` Sigo con los del ${corta(de)}.` : ''}`);
+  if (hay && permiso !== 'granted') mal(`No he podido abrir la carpeta de los ${libro ? 'datos' : 'Excel'}. Toca otra vez y, cuando pregunte, di que sí.`);
+  else if (hay && fallo) mal(`${punto(fallo)}${de ? ` Sigo con ${libro ? 'lo último que leí, ' : 'los '}del ${corta(de)}.` : ''}`);
   else if (hay && sinHoja) mal(`Los Excel nuevos, del ${corta(sinHoja)}, no traen la hoja para la aplicación. Díselo a los chats de los Excel.${de ? ` Sigo con los del ${corta(de)}.` : ''}`);
+  else if (libro && de) xs.push(nuevo ? `El libro de 2027 trae líneas nuevas, del ${corta(de)}.` : hay ? `El libro de 2027 no ha cambiado: la última línea es del ${corta(de)}.` : `El libro de 2027 se lee en el ordenador. Aquí está el del ${corta(de)}.`);
   else if (nuevo) xs.push(`Hay Excel nuevos, del ${corta(de)}.`);
   else if (de) xs.push(hay ? `Los Excel no han cambiado: son los del ${corta(de)}.` : `Los Excel se leen en el ordenador. Aquí están los del ${corta(de)}.`);
   if (leidos) xs.push(leidos === 1 ? 'He leído 1 archivo de los descargados.' : `He leído ${leidos} archivos de los descargados.`);
@@ -54,12 +62,14 @@ export function diceActualizar({ hay, permiso, fallo, sinHoja, nuevo, de, conect
 }
 
 export function pintarCarpeta(l, d) {
-  const pide = faltaPermiso();
-  $('resumenActuales').textContent = sabe.fallo ? 'mira esto' : pide ? 'toca «Actualizar»' : l ? `del ${corta(d?.desde ?? l.datos.actual)}` : 'sin leer';
+  const pide = faltaPermiso(), libro = Boolean(l?.datos.libro);
+  $('tituloActuales').textContent = libro ? 'El libro de 2027' : 'Números de los Excel';
+  $('tituloParaExcel').textContent = libro ? 'Para quien lleva el libro' : 'Para los chats de los Excel'; $('notaParaExcel').textContent = `Tú no tienes que hacer nada. Lo ${libro ? 'arregla el ARQUITECTO en el libro' : 'arreglan ellos en los libros'}.`;
+  $('resumenActuales').textContent = sabe.fallo ? 'mira esto' : pide ? 'toca «Actualizar»' : l ? `del ${corta(libro ? l.cuando : d?.desde ?? l.datos.actual)}` : 'sin leer';
   $('resumenActuales').className = sabe.fallo || pide ? 'duda' : 'nota';
-  $('diceActuales').textContent = [l ? `Los que usa la aplicación se dieron por buenos el ${corta(l.datos.actual)}.` : 'Todavía no hay números de los Excel.', sabe.sinHoja ? `Los de la carpeta, del ${corta(sabe.sinHoja)}, no traen la hoja para la aplicación. No he usado nada de ellos.` : '', sabe.fallo ? `${/[.?]$/.test(sabe.fallo) ? sabe.fallo : `${sabe.fallo}.`} Sigo con los de antes.` : ''].filter(Boolean).join(' ');
-  $('elegirCarpeta').hidden = !puede; $('elegirCarpeta').textContent = sabe.hay ? 'Elegir otra carpeta' : 'Elegir la carpeta de los Excel';
-  $('notaActuales').textContent = puede ? 'Se elige una vez: ESTANCO_ACTUALES, en el disco E. Después se miran solos cada vez que abras la aplicación en este ordenador.' : 'Se leen en el ordenador donde están y llegan aquí al tocar «Actualizar».';
+  $('diceActuales').textContent = [libro ? `La última línea es del ${corta(l.cuando)} a las ${l.cuando.slice(11)}. Lo de después lo ponen los archivos de cada día.` : l ? `Los que usa la aplicación se dieron por buenos el ${corta(l.datos.actual)}.` : 'Todavía no hay números de los Excel.', sabe.sinHoja ? `Los de la carpeta, del ${corta(sabe.sinHoja)}, no traen la hoja para la aplicación. No he usado nada de ellos.` : '', sabe.fallo ? `${/[.?]$/.test(sabe.fallo) ? sabe.fallo : `${sabe.fallo}.`} Sigo con lo de antes.` : ''].filter(Boolean).join(' ');
+  $('elegirCarpeta').hidden = !puede; $('elegirCarpeta').textContent = sabe.hay ? 'Elegir otra carpeta' : `Elegir la carpeta de los ${libro ? 'datos' : 'Excel'}`;
+  $('notaActuales').textContent = puede ? 'Se elige una vez: ESTANCO_ACTUALES, en el disco E. Después se mira sola cada vez que abras la aplicación en este ordenador.' : 'Se lee en el ordenador donde está y llega aquí al tocar «Actualizar».';
 }
 
 export function prepararCarpeta(leer) {

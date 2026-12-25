@@ -14,21 +14,22 @@ export function tareas({ d, r, apuntes = [], falta = null, v, cal }) {
   const pon = (texto, hecho, nota = '', ir = '') => xs.push({ texto, hecho, nota, ir });
   if (falta) {
     const n = falta.cuenta.length, m = falta.resto.length;
-    pon('Meter los archivos de la mañana', !n, n ? n === 1 ? 'Falta 1' : `Faltan ${n}` : m ? `Están los que cuentan. ${m === 1 ? 'Falta 1' : `Faltan ${m}`} para lo demás` : 'Están todos', 'archivos');
+    pon(falta.recoge ? 'Recoger los archivos de la mañana' : 'Meter los archivos de la mañana', !n, n ? n === 1 ? 'Falta 1' : `Faltan ${n}` : m ? `Están los que cuentan. ${m === 1 ? 'Falta 1' : `Faltan ${m}`} para lo demás` : 'Están todos', 'archivos');
   }
   // Las cajas que ya se han cerrado: las del último día abierto y las de hoy. Lo que va dentro del recuento no se vuelve a pedir.
-  const u = d.recuento?.ultima, orden = (f, t) => `${f}|${T.findIndex((x) => x.nombre === t)}`, hechas = juntar(apuntes);
-  const dentro = (f, t) => (u ? orden(f, t.nombre) <= orden(u.dia, u.turno) : d.recuento.sinAyer ? f < d.recuento.sinAyer : `${f}T${t.cierra}` <= d.recuento.cuando);
+  const R = d.recuento, u = R?.ultima, diaR = dia(R?.tienda ?? R?.cuando ?? hoy), orden = (f, t) => `${f}|${T.findIndex((x) => x.nombre === t)}`, hechas = juntar(apuntes);
+  // Igual que la cuenta (S10): manda lo que se contestó al contar; la hora, solo si no se sabe.
+  const dentro = (f, t) => (u ? orden(f, t.nombre) <= orden(u.dia, u.turno) : R.sinAyer || R.cerrados != null ? f < (R.sinAyer ?? diaR) || (f === diaR && T.indexOf(t) < (R.cerrados ?? 0)) : `${f}T${t.cierra}` <= R.cuando);
   const abre = !cerrados.includes(semana(hoy)) && !festivo(hoy, v), dias = [abiertoAntes(hoy, cerrados, v), ...(abre ? [hoy] : [])];
   for (const f of d.recuento ? dias : []) for (const t of T) {
     if ((f === hoy && d.ahora.slice(11) < t.cierra) || dentro(f, t)) continue;
     const c = hechas.get(`${f}|${t.nombre}`), ya = (d.turnos ?? []).find((x) => x.dia === f && x.turno === t.nombre)?.estado === 'contada';
-    pon(`Contar la caja ${f === hoy ? 'de hoy' : f === sumarDias(hoy, -1) ? 'de ayer' : `del ${larga(f)}`}, ${t.nombre}`, c ? c.importe !== null : ya, c && c.importe === null ? 'Hay dos importes distintos' : '', `caja ${f}|${t.nombre}`);
+    pon(`Contar la caja ${f === hoy ? 'de hoy' : f === sumarDias(hoy, -1) ? 'de ayer' : `del ${larga(f)}`}, ${t.nombre}`, c ? c.importe !== null : ya, c && c.importe === null ? 'Hay dos importes distintos' : !c && !ya && t === T.at(-1) && ['12-24', '12-31'].includes(f.slice(5)) ? 'Si esa tarde no se abrió, pon 0' : '', `caja ${f}|${t.nombre}`);
   }
   for (const x of d.recogidas ?? []) if (dia(x.cuando) === hoy) pon(x.junta ? 'Recoger las máquinas' : `Recoger ${x.maquina}`, x.importe != null, x.importe != null && x.queda ? 'Solo una parte' : '', 'mueve');
   for (const p of d.pagos ?? []) {
     if (p.pagado) { if (String(p.pagado).startsWith(hoy)) pon(`Pago de ${p.texto}`, true, 'Pagado hoy'); continue; }
-    if (!p.vence || dia(p.vence) > hoy) continue;
+    if (!p.vence || dia(p.vence) > hoy || p.domiciliado) continue; // lo domiciliado lo cobra el banco: no hay nada que hacer
     pon(`Pago de ${p.texto}`, false, [p.importe != null && euros(p.importe), dia(p.vence) < hoy ? `venció el ${corta(p.vence)}` : 'vence hoy'].filter(Boolean).join(', '), 'pago');
   }
   const lecturas = cal?.lecturas ?? [], sacas = sacasDe(lecturas);
@@ -49,7 +50,7 @@ export function tareas({ d, r, apuntes = [], falta = null, v, cal }) {
 export function manana({ d, cal = null }) {
   const m = sumarDias(dia(d.ahora), 1), propio = [], M = (s) => s[0].toUpperCase() + s.slice(1), paga = d.saca?.pago === m;
   for (const x of d.recogidas ?? []) if (dia(x.cuando) === m && x.importe == null) propio.push(`Recoger ${x.maquina}`);
-  for (const p of d.pagos ?? []) if (!p.pagado && p.vence && dia(p.vence) === m) propio.push(`Vence ${p.texto}${p.importe != null ? `, ${euros(p.importe)}` : ''}`);
+  for (const p of d.pagos ?? []) if (!p.pagado && p.vence && dia(p.vence) === m) propio.push(`${p.domiciliado ? 'El banco cobra' : 'Vence'} ${p.texto}${p.importe != null ? `, ${euros(p.importe)}` : ''}`);
   const suyo = cal ? deHoy(cal).filter((t) => t.startsWith('Mañana ')).map((t) => M(t.slice(7).replace(/\.$/, ''))).filter((t) => !paga || t !== 'Llega la saca') : [];
   return { propio, todo: [...(paga ? ['Se paga la saca'] : []), ...propio, ...suyo] };
 }

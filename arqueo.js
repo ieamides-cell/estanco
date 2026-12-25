@@ -14,7 +14,7 @@ export function porSitios(d, r, { hasta = '9', lleva = () => true } = {}) {
   const rec = d.recuento; if (!rec || rec.importe == null) return null;
   const S = rec.porSitio ?? (rec.sitios ? { casa: { importe: rec.sitios.casa, cuando: rec.cuando }, estanco: { importe: rec.importe - rec.sitios.casa, cuando: rec.cuando } } : null);
   const sitios = new Map(), pon = (id, texto, que, importe) => { if (!sitios.has(id)) sitios.set(id, { id, texto, de: [] }); sitios.get(id).de.push({ texto: que, importe }); };
-  if (S) for (const k of ['casa', 'estanco']) pon(k, EN[k], `${rec.excel ? 'Según el Excel' : 'Contado'} el ${el(S[k].cuando)}`, S[k].importe);
+  if (S) for (const k of ['casa', 'estanco']) pon(k, EN[k], `${rec.excel ? `Según el ${d.conLibro ? 'libro' : 'Excel'}` : 'Contado'} el ${el(S[k].cuando)}`, S[k].importe);
   else pon('junto', 'En efectivo, sin repartir por sitios', `Contado el ${el(rec.cuando)}`, rec.importe);
   const tienda = S ? ['estanco', EN.estanco] : ['junto', ''], casa = S ? ['casa', EN.casa] : ['junto', ''], suelto = S ? ['sin', 'Sin decir en qué sitio'] : ['junto', ''];
   if (S) for (const m of d.movidos ?? []) {
