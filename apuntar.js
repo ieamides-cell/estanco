@@ -2,7 +2,7 @@
 import { traer } from './pantallas.js';
 import { apuntarMedias, dejarMedias, olvidarMedias, pintarMedias, tocaPoner, loQueToca } from './medias.js';
 import { aCentimos, euros, corta, larga, dia, sumarDias, diasEntre } from './dinero.js';
-import { dato, lista, previsto, festivo, abiertoAntes, claveConcepto, pagadas, DEL_EXCEL, nombreRecibo } from './mano.js';
+import { pagoCambiado, dato, lista, previsto, festivo, abiertoAntes, claveConcepto, pagadas, DEL_EXCEL, nombreRecibo } from './mano.js';
 import { CLASES, ENTRAN, ENTRO, nombreClase, aLocal, vigentes } from './archivos.js';
 import { proximaEntrega } from './calendario.js';
 import { previstoDe } from './actuales.js';
@@ -114,7 +114,8 @@ const quitar = (clave, texto = 'Quitar', mas = []) => boton(texto, (b) => { if (
 async function guardar(cambios) {
   const quien = document.getElementById('quienMano').value.trim();
   if (!quien) { pedirQuien('quienMano'); decir('Di aquí quién lo apunta'); return 'Falta decir arriba quién lo apunta'; }
-  const malo = await ctx.guardar(cambios, quien); if (malo) { decir(malo); return malo; } quienHecho(); dichas.clear();
+  const panel = montadas.get('pagos'), vista = panel?.caja.open ? panel.vista : null;
+  const malo = pagoCambiado(cambios, vista, ctx.v) || await ctx.guardar(cambios, quien, vista); if (malo) { decir(malo); return malo; } quienHecho(); dichas.clear();
   for (const f of montadas.values()) if (f.caja.open) f.montar();
   decir('Guardado en este aparato', true);
   return null;
@@ -188,23 +189,60 @@ function contado(x, nombres = SITIOS, avisa = false) {
 // Los días que dice cada respuesta salen de la fecha del recuento.
 const conDias = (f) => { queueMicrotask(() => f.f.volver?.()); f.hay.cuando.entrada.addEventListener('input', () => { const c = f.hay.cuando.lee(); if (c) ops(c).forEach(([, t], i) => { f.hay.cajas.entrada.options[i].textContent = t; }); }); return f.f; };
 function recuento(cont) {
-  const maquinas = [...new Set([...(ctx.d.huchas ?? []).filter((h) => !h.junto), ...(ctx.d.recogidas ?? [])].map((x) => x.maquina))].sort(), items = lista(ctx.v, 'recuento').sort((a, b) => b.datos.cuando.localeCompare(a.datos.cuando)).slice(0, 4);
+  const items = lista(ctx.v, 'recuento').sort((a, b) => b.datos.cuando.localeCompare(a.datos.cuando)).slice(0, 4);
   const lleva = (r) => { const x = ops(r.cuando).find(([k]) => k && k === estaba(r)); return x ? ` · cajas dentro: ${x[1].toLowerCase()}` : ''; };
   const llama = new Map(arqueos(ctx.v, ctx.d.saca?.pago).map((x) => [x.clave, x.nombre])), ultimo = items[0]?.datos.cuando === ctx.d.recuento?.cuando;
   conLista(cont, { medias: 'recuento', nuevo: 'Hacer un arqueo', items: items.map((r, i) => ({ ...r, detalle: detalleArqueo(r.datos, !i && ultimo), texto: `${llama.get(r.clave)}: ${euros(r.datos.importe)}`, nota: `${hora(r.datos.cuando)} · ${r.quien}${i ? ' · no se usa: hay uno más reciente' : lleva(r.datos)}`, botones: (corregir) => [boton('Corregir', () => corregir()), quitar(r.clave)] })),
     formu: (clave, v, dejar) => {
       const cuando = v.cuando ?? yaSon(), viejo = clave && !v.sitios ? `Antes estaba todo junto: ${euros(v.importe)}. Repártelo.` : 'Si en un sitio no hay nada, pon 0. Sin el banco ni lo que siga dentro de las máquinas.';
       const { H, B, campos, pon } = maquinasYBancos(v);
+      const previo = clave ? items.find(i=>i.datos.cuando < cuando)?.datos : ctx.d.recuento;
+      const desde = previo?.hasta ?? previo?.cuando;
+      const pendientes = new Set(Object.keys(previo?.maquinas ?? {}).filter(m => previo.maquinas[m] === 'no'));
+      for (const [m, r] of Object.entries(previo?.recogida ?? {})) {
+        if (r.no && (!r.si || r.no > r.si)) pendientes.add(m);
+      }
+      const todas = ctx.d.recogidas ?? [];
+      const anterior = m => todas.filter(r => r.maquina === m && r.cuando <= desde).map(r=>r.cuando).sort().at(-1);
+      const recogidas = todas.filter(r => r.importe > 0 && r.cuando <= yaSon() &&
+        (r.cuando > (desde ?? '') || (pendientes.has(r.maquina) && r.cuando === anterior(r.maquina))));
+      const maquinas = [...new Set([...Object.keys(v.maquinas ?? {}), ...pendientes, ...recogidas.map(r => r.maquina)])].sort();
+      const deMaquina = (m, hasta) => recogidas.filter((r) => r.maquina === m && r.cuando <= hasta).sort((a,b) => b.cuando.localeCompare(a.cuando));
+      const ultima = (m, hasta) => deMaquina(m, hasta)[0];
+      // Si cambia la hora, «aparte» no se traslada a otra recogida de esa máquina.
+      // Se conserva la respuesta antigua sin archivo mientras no cambie lo que se pregunta.
+      const sePregunta = (m, x) => Boolean(ultima(m, x.cuando) || pendientes.has(m) || (v.maquinas?.[m] && !ultima(m, cuando)));
+      const repaso = (x) => {
+        if (!x.cuando || !x.cajas) return [];
+        const linea = (t) => el('p', 'nota', t);
+        const filas = [el('h3', '', 'Antes de guardar'), linea(hora(x.cuando) + ' · ' + ops(x.cuando).find(([k]) => k === x.cajas)?.[1])];
+        for (const [k, t] of Object.entries(SITIOS)) filas.push(linea(t + ' · ' + (Number.isFinite(x[k]) ? euros(x[k]) : 'falta')));
+        for (const m of maquinas.filter((m) => sePregunta(m,x))) filas.push(linea(m + ' · ' + (LO_DE.find(([k]) => k && k === x['de '+m])?.[1] ?? 'falta confirmar la recogida')));
+        H.forEach((h,i) => { if (Number.isFinite(x['h'+i])) filas.push(linea(nombreHucha(h) + ' · ' + euros(x['h'+i]))); });
+        B.forEach((b,i) => { if (Number.isFinite(x['b'+i])) filas.push(linea(b.texto + ' · ' + euros(x['b'+i]))); });
+        if (Object.keys(SITIOS).every((k) => Number.isFinite(x[k]))) {
+          const { datos } = contado(x);
+          if (datos) {
+            datos.maquinas = Object.fromEntries(maquinas.filter((m) => sePregunta(m,x) && x['de '+m]).map((m) => [m,x['de '+m]]));
+            const diff = clave ? recuadra(v, datos) : cuadra(ctx.d, ctx.r, datos);
+            filas.push(...(diff.length ? diff.map((c) => linea(diceCuadra(c))) : [linea('Sin datos suficientes para comparar')]));
+          }
+        }
+        return filas;
+      };
       const f = formulario({
         cuando: { texto: '¿Cuándo se ha contado?', tipo: 'momento', valor: cuando },
         cajas: { texto: '¿Qué cajas están dentro de lo contado?', tipo: 'uno', ops: ops(cuando), valor: estaba(v), nota: viejo },
         vendido: VENDIDO(v),
         ...(clave ? {} : { supone: { dices: (x) => suponeQue(x, maquinas) } }),
         ...Object.fromEntries(Object.entries(SITIOS).map(([k, texto]) => [k, { texto, tipo: 'euros', valor: v.sitios?.[k], nota: NOTA[k], contar: true, cuenta: v.cuenta?.[k] }])),
-        ...Object.fromEntries(maquinas.map((m) => [`de ${m}`, { texto: `Lo último recogido de ${m === JUNTO.hucha ? 'las máquinas' : m}, ¿está dentro?`, tipo: 'uno', ops: LO_DE, valor: v.maquinas?.[m] ?? '' }])),
+        ...Object.fromEntries(maquinas.map((m) => [`de ${m}`, { texto: `Lo último recogido de ${m === JUNTO.hucha ? 'las máquinas' : m}, ¿está dentro?`, tipo: 'uno', ops: [['','Elige una'], ...LO_DE.slice(1)], valor: v.maquinas?.[m] ?? '', si: (x) => sePregunta(m,x) }])),
         ...campos({ hucha: 'Dentro de las máquinas, si se han abierto', banco: 'Los bancos, si se han mirado ahora', nota: 'Si no, déjalo en blanco: sigue valiendo lo último que se sabe.' }),
+        repaso: { dices: repaso },
       }, (x, cuenta) => {
         const { fallo, datos } = contado(x, SITIOS, true); if (fallo) return fallo;
+        const falta = maquinas.find((m) => sePregunta(m,x) && !x['de '+m]);
+        if (falta) return 'Di si está dentro lo recogido de ' + falta;
         const contadas = pon(H, 'maquina', 'h', x).filter((y) => y.importe != null), miradas = pon(B, 'texto', 'b', x).filter((y) => y.importe != null);
         // Con la hucha contada después de recoger ya no hace falta quitarla de la cuenta.
         const nuevo = { ...datos, maquinas: Object.fromEntries(maquinas.map((m) => [m, x[`de ${m}`]]).filter(([m, y]) => y && !(y === 'si' && contadas.some((h) => h.maquina === m)))), ...(contadas.length ? { huchas: contadas } : {}), ...(miradas.length ? { bancos: miradas } : {}), ...conCuenta(cuenta, H) };
@@ -212,6 +250,20 @@ function recuento(cont) {
         const c = clave ? recuadra(v, nuevo) : cuadra(ctx.d, ctx.r, nuevo);
         return guardar([[clave ?? nuevaClave('recuento'), { ...nuevo, ...conComparacion(c, clave, v) }]]);
       }, { dejar, ...(clave ? {} : { medias: 'recuento' }) });
+      for (const m of maquinas) {
+        const campo = f.hay['de ' + m], nota = el('p', 'nota');
+        campo.caja.append(nota);
+        let anterior = ultima(m, cuando);
+        const revisar = () => {
+          const actual = ultima(m, f.hay.cuando.lee());
+          if (actual !== anterior) campo.entrada.value = '';
+          anterior = actual;
+          nota.textContent = actual ? hora(actual.cuando) + ' · ' + euros(actual.importe) : '';
+        };
+        revisar();
+        f.hay.cuando.entrada.addEventListener('input', revisar);
+        f.f.addEventListener('submit', revisar, true);
+      }
       return conDias(f);
     } });
 }
@@ -400,14 +452,141 @@ function media(cont) {
 
 // ---- Pagos
 const CON = [['', 'No lo sé todavía'], ['cuenta', 'Con el dinero de esta cuenta'], ['aparte', 'Con otro dinero que no está aquí']];
+// Una sola escritura para ambos apuntes. Dos aparatos que parten del mismo saldo
+// generan la misma clave para la salida. Si discrepan, vivos conserva las variantes.
+function parteDePago(p, sitio) {
+  const d = p.datos, clave = p.clave, origen = ctx.v.get(clave).ids.slice().sort().join('|');
+  const anterior = [...sitio.childNodes];
+  const dejar = () => sitio.replaceChildren(...anterior);
+  const { f } = formulario({
+    importe: { titulo: 'Pagar una parte de ' + d.texto, texto: '¿Cuánto has pagado?', tipo: 'euros', nota: 'Pendiente antes del pago · ' + euros(d.importe) },
+    pagado: { texto: '¿Cuándo?', tipo: 'momento', valor: yaSon() },
+    sitio: { texto: '¿De dónde salió?', tipo: 'uno', ops: [['','Elige el sitio'],['casa','Casa'],['estanco','Estanco'],['banco','Banco']] },
+    repaso: { dices: (x) => x.importe > 0 && x.importe < d.importe ? [el('b', 'cuanto', 'Quedarán pendientes ' + euros(d.importe - x.importe))] : [] },
+  }, (x) => {
+    if (!x.importe || x.importe < 0 || x.importe >= d.importe) return 'Pon un importe mayor que cero y menor que lo pendiente';
+    if (!x.pagado || x.pagado > yaSon()) return 'Comprueba cuándo lo pagaste';
+    if (!x.sitio) return 'Di de dónde salió el dinero';
+    const raro = lejos(x.pagado, 'El día en que se pagó'); if (raro) return raro;
+    if (ctx.v.get(clave)?.ids.slice().sort().join('|') !== origen) return 'La deuda ha cambiado. Vuelve a mirarla';
+    const idParte = 'pago|parte ' + clave + '|' + origen;
+    const principalDeuda = d.principalDeuda ?? d.importe;
+    const salvo = { ...d, importe: d.importe - x.importe, ultimaParte: idParte, principalDeuda };
+    const salida = { texto: d.texto + ' · parte pagada', importe: x.importe, con: 'cuenta', pagado: x.pagado,
+      de: x.sitio === 'banco' ? 'banco' : 'caja', sitio: x.sitio, deuda: clave, resto: salvo.importe, principalDeuda, anterior: d.ultimaParte ?? null };
+    return guardar([[clave, salvo], [idParte, salida]]);
+  }, { boton: 'Guardar pago parcial', dejar });
+  sitio.replaceChildren(f); traer(sitio);
+}
+// Una corrección nunca puede dejar la salida suelta o el saldo rebajado.
+// Solo se corrige la última parte mientras la deuda siga igual.
+function ajustarParte(clave, parte, nueva) {
+  const saldo = dato(ctx.v, parte.deuda);
+  if (!saldo || saldo.ultimaParte !== clave || saldo.importe !== parte.resto || saldo.pagado || saldo.excel ||
+      !dato(ctx.v, clave) || JSON.stringify(dato(ctx.v, clave)) !== JSON.stringify(parte))
+    return 'Ha cambiado la deuda. Revisa primero el último pago parcial';
+  const total = parte.importe + saldo.importe;
+  if (nueva && (!nueva.pagado || nueva.con !== 'cuenta' || !(nueva.importe > 0 && nueva.importe < total)))
+    return 'Comprueba el importe y que figure pagado. Para deshacerlo usa Quitar';
+  const pendiente = { ...saldo, importe: total - (nueva?.importe ?? 0) };
+  if (!nueva) {
+    if (parte.anterior) pendiente.ultimaParte = parte.anterior;
+    else { delete pendiente.ultimaParte; delete pendiente.principalDeuda; }
+  }
+  const salida = nueva ? {...parte,...nueva,resto:pendiente.importe,sitio:nueva.de === 'banco' ? 'banco' : nueva.sitio} : null;
+  return guardar([[parte.deuda,pendiente],[clave,salida]]);
+}
+function quitarParte(p) {
+  return boton('Quitar', async b => {
+    if (!b.dataset.seguro) { b.dataset.seguro = '1'; b.textContent = '¿Seguro? Toca otra vez'; return; }
+    const error = await ajustarParte(p.clave,p.datos,null);
+    if (error) decir(error);
+  });
+}
+// La persona identifica el código. Nunca se propone una unión por cantidad o día.
+function vincularPrestamo(p, sitio, opciones) {
+  const antes = [...sitio.childNodes];
+  const { f } = formulario({
+    codigo: { titulo: p.datos.texto + ' · ' + euros(p.datos.importe), texto: '¿Qué préstamo es?', tipo: 'uno',
+      ops: [['','Elige el código'], ...opciones.map(q => [q.deExcel, q.texto + ' · ' + euros(q.importe) + (q.vence ? ' · ' + larga(q.vence) : ' · sin fecha')])] },
+  }, x => {
+    const prestamo = opciones.find(q => q.deExcel === x.codigo);
+    if (!prestamo) return 'Elige el préstamo que corresponde';
+    if (p.datos.importe !== prestamo.importe) return 'No coincide lo pendiente. Comprueba los pagos antes de unirlos';
+    return guardar([[p.clave, {...p.datos, excel: x.codigo}]]);
+  }, { boton:'Vincular préstamo', dejar: () => sitio.replaceChildren(...antes) });
+  sitio.replaceChildren(f); traer(sitio);
+}
+function compararGrupo(cont,g) {
+  const panel=el('fieldset','grupoPago');
+  panel.append(el('legend','',g.id+' · '+euros(g.importe)+' · '+hora(g.cuando)));
+  const decidir=claves=>{
+    if (!ctx.d.gruposPago?.some(x=>x.clave===g.clave && x.ref===g.ref && x.estado===g.estado)) return decir('El pago ha cambiado. Vuelve a abrir Otros pagos');
+    return guardar([[g.clave,claves ? {claves,ref:g.ref} : null]]);
+  };
+  if (g.estado!=='pendiente') {
+    panel.append(el('p','nota',g.estado==='juntos'?(g.inverso?'Ya está contado en las salidas del archivo':'Ya está contado en las salidas a mano'):'Pago independiente'),
+      boton('Revisar agrupación',()=>decidir(null)));
+  } else {
+    panel.append(el('p','nota',g.inverso?'¿Qué líneas del archivo forman este pago a mano?':'¿Qué salidas forman este pago? Marca solo las que consten en el justificante.'));
+    const total=el('p','nota'), unir=boton('Son este pago',()=>decidir(elegidos().map(p=>p.clave)));
+    const marcas=g.opciones.map(p=>{
+      const campo=el('input'),label=el('label');
+      campo.type='checkbox';
+      campo.disabled=!p.compatible;
+      label.append(campo,el('span','',[p.texto,euros(p.importe),p.sitio||p.de,hora(p.pagado),p.compatible?'':'revisar origen'].filter(Boolean).join(' · ')));
+      panel.append(label);
+      return campo;
+    });
+    const elegidos=()=>g.opciones.filter((p,i)=>marcas[i].checked && p.compatible);
+    const repasar=()=>{
+      const suma=elegidos().reduce((s,p)=>s+p.importe,0);
+      total.textContent='Marcado '+euros(suma)+' de '+euros(g.importe);
+      unir.disabled=suma!==g.importe || elegidos().length<2;
+    };
+    for (const campo of marcas) campo.addEventListener('change',repasar);
+    repasar();
+    panel.append(total,unir,boton('Es un pago independiente',()=>decidir([])));
+  }
+  cont.append(panel);
+}
 function pagos(cont) {
+  for (const g of ctx.d.gruposPago??[]) compararGrupo(cont,g);
   // Lo pagado sale mientras reste: lo del banco, desde la hora de su saldo; lo demás, desde el recuento. Y lo que haya que aclarar.
   const caja = ctx.d.recuento?.cuando ?? '', saldo = (ctx.d.bancos ?? []).map((b) => b.cuando).sort()[0] ?? '', aclara = (k) => ctx.d.dudosos?.[k]?.length > 0 || Boolean(ctx.d.dudosos?.[k] && ctx.r?.porAclarar?.includes(k));
   const yaDicho = (p) => !p.variantes && p.datos.dicho === 'pagado';
-  const mios = lista(ctx.v, 'pago').filter((p) => (yaDicho(p) ? ctx.d.yaEnLista?.includes(p.clave) || p.datos.vence >= ctx.hoy || aclara(p.clave) || ctx.r?.porAclarar?.includes(p.clave) : p.variantes || !p.datos.pagado || p.datos.pagado > (p.datos.de === 'banco' && saldo < caja ? saldo : caja) || aclara(p.clave) || ctx.r?.porAclarar?.includes(p.clave))).sort((a, b) => (a.datos.pagado || yaDicho(a) ? 1 : 0) - (b.datos.pagado || yaDicho(b) ? 1 : 0) || (a.datos.vence || '9').localeCompare(b.datos.vence || '9'));
+  const pagos = lista(ctx.v, 'pago');
+  const partesDe = Map.groupBy(pagos.filter(x=>x.datos.deuda),x=>x.datos.deuda);
+  const sinDeuda = p => p.datos.deuda && ctx.v.get(p.datos.deuda)?.distintos.every(m=>!m.datos);
+  const mios = pagos.filter((p) => sinDeuda(p) || ctx.d.pagosPorRevisar?.[p.clave] || p.datos.excel && p.datos.pagado || (yaDicho(p) ? ctx.d.yaEnLista?.includes(p.clave) || p.datos.vence >= ctx.hoy || aclara(p.clave) || ctx.r?.porAclarar?.includes(p.clave) : p.variantes || !p.datos.pagado || p.datos.pagado > (p.datos.de === 'banco' && saldo < caja ? saldo : caja) || aclara(p.clave) || ctx.r?.porAclarar?.includes(p.clave))).sort((a, b) => (a.datos.pagado || yaDicho(a) ? 1 : 0) - (b.datos.pagado || yaDicho(b) ? 1 : 0) || (a.datos.vence || '9').localeCompare(b.datos.vence || '9'));
   const banco = ctx.d.pagos.filter((p) => p.recibo && !mios.some((m) => m.clave === p.recibo) && !ctx.v.get(p.recibo)?.distintos.some((m) => m.datos)).map((p) => ({ clave: p.recibo, visto: p.visto, iguales: p.iguales, exacto: Boolean(p.banco), datos: { texto: p.texto, importe: p.importe, ...(p.iguales > 1 ? { iguales: p.iguales } : {}), ...(p.noEs ? { noSon: p.noEs } : {}) }, texto: `${p.texto}: ${euros(p.importe)}`, nota: `${p.banco ? `«${p.banco}». ` : ''}${p.iguales > 1 ? `Hay ${p.iguales} iguales. ` : ''}Falta la fecha`, botones: (corregir) => [boton('Completar', () => corregir())] }));
   // Los del Excel sin fecha se completan aquí, por su código. Dos sin código y con el mismo nombre no se distinguen, tenga fecha el otro o no: esos, en el Excel.
-  const excel = ctx.d.pagos.filter((p) => p.deExcel && !p.vence && !p.pagado), solos = excel.filter((p) => ctx.d.pagos.filter((q) => q.deExcel === p.deExcel).length === 1 && !mios.some((m) => m.clave === DEL_EXCEL + p.deExcel));
+  const excel = ctx.d.pagos.filter((p) => p.deExcel && !p.vence && !p.pagado), solos = excel.filter((p) => ctx.d.pagos.filter((q) => q.deExcel === p.deExcel).length === 1 && !mios.some((m) => m.clave === DEL_EXCEL + p.deExcel || m.datos.excel === p.deExcel));
+  const disponibles = ctx.d.pagos.filter(q => q.deExcel?.startsWith('#') && q.texto.startsWith('Préstamo por devolver ') &&
+    !q.pagado && !q.variantes && q.importe > 0 && ctx.d.pagos.filter(r => r.deExcel === q.deExcel).length === 1 &&
+    !mios.some(m => m.datos.excel === q.deExcel || m.clave === DEL_EXCEL + q.deExcel));
+  const enlaces = (p, sitio) => {
+    if (p.varios || p.clave.startsWith('pago|recibo ') || p.clave.startsWith(DEL_EXCEL)) return [];
+    if (p.datos.excel) {
+      const { excel, ...suelto } = p.datos;
+      return [boton(p.datos.pagado ? 'Separar del pago' : 'Separar del préstamo', () => guardar([[p.clave,suelto]]))];
+    }
+    const coincidencias = ctx.d.pagosPorRevisar?.[p.clave] ?? [];
+    if (coincidencias.length) return coincidencias.flatMap(q=>{
+      const cual = [q.id,hora(q.cuando),q.origen].filter(Boolean).join(' · ');
+      const marcar = distinto=>{
+        const otrosPagos={...p.datos.otrosPagos};
+        if (distinto) otrosPagos[q.ref]=true;
+        else delete otrosPagos[q.ref];
+        return guardar([[p.clave,{...p.datos,otrosPagos}]]);
+      };
+      if (q.distinto) return [boton('Pago distinto · '+cual+' · Rectificar',()=>marcar(false))];
+      return [...(q.compatible ? [boton('Es el mismo pago · '+cual,()=>guardar([[p.clave,{...p.datos,excel:q.id}]]))] : []),
+        boton('Es otro pago · '+cual,()=>marcar(true))];
+    });
+    return disponibles.length && !p.datos.pagado && !yaDicho(p) && p.datos.importe > 0 && p.datos.con === 'cuenta'
+      ? [boton('Es el mismo préstamo', () => vincularPrestamo(p,sitio,disponibles))] : [];
+  };
   const deE = solos.map((p) => ({ clave: DEL_EXCEL + p.deExcel, datos: { texto: p.texto, importe: p.importe, con: p.con }, texto: `${p.texto}: ${p.importe == null ? 'falta el importe' : euros(p.importe)}`, nota: `Del ${ctx.d.conLibro ? 'libro' : 'Excel'}. Falta la fecha: no está restado`, botones: (corregir) => [boton('Poner la fecha', () => corregir())] }));
   // El banco puede enseñar como pendiente uno ya pagado. Que haya un pago igual no lo prueba: se enseña y lo dice una persona.
   const igual = (p) => { const f = p.clave.match(/\d{4}-\d\d-\d\d/)[0], x = ctx.d.pagos.find((q) => q.pagado && q.importe === p.datos.importe && Math.abs(diasEntre(f, q.pagado.slice(0, 10))) <= 5); return x ? `. Hay un pago igual ya hecho el ${corta(x.pagado)}: ${x.texto}` : ''; };
@@ -421,7 +600,113 @@ function pagos(cont) {
   const di = (p, dicho) => () => guardar([[p.clave, { ...p.datos, dicho }], ...retira(p.clave)]);
   const chocan = (p) => Boolean(!p.varios && !p.datos.pagado && !yaDicho(p) && ctx.d.dichoDe?.[p.clave]), decide = (p) => (chocan(p) ? [boton('Ya está pagado', di(p, 'pagado')), boton('Hay que pagarlo', di(p, 'pagar'))] : yaDicho(p) ? [boton('Hay que pagarlo', di(p, 'pagar'))] : []);
   // Dos aparatos con datos distintos: se enseñan los dos y se elige de un toque. Qué recibo es solo se conserva si en eso están de acuerdo.
-  const comoEs = (x) => !x ? 'quitado' : x.dicho === 'pagado' ? 'ya está pagado' : `${x.importe == null ? 'sin importe' : euros(x.importe)}, ${x.pagado ? `pagado el ${hora(x.pagado)}${x.de === 'banco' ? ' por el banco' : ''}` : x.vence ? `hasta el ${larga(x.vence)}` : 'sin fecha'}${x.con === 'aparte' ? `, con ${x.conQue}` : ''}`;
+  const comoEs = (x) => !x ? 'quitado' : x.dicho === 'pagado' ? 'ya está pagado' : `${x.importe == null ? 'sin importe' : euros(x.importe)}, ${x.pagado ? `pagado el ${hora(x.pagado)}${x.de === 'banco' ? ' por el banco' : x.sitio === 'casa' ? ' de casa' : x.sitio === 'estanco' ? ' del estanco' : ''}` : x.vence ? `hasta el ${larga(x.vence)}` : 'sin fecha'}${x.con === 'aparte' ? `, con ${x.conQue}` : ''}`;
+  // Elegir solo una de las líneas podría juntar la deuda de un aparato con
+  // el pago de otro. Se muestran únicamente parejas que cuadren.
+  const resolverRecibo = p => {
+    const altas = ctx.d.recibosAntiguos?.[p.clave];
+    if (altas) {
+      const separar = () => {
+        let n=1;
+        const lineas=altas.map((x,i)=>{
+          if (!i) return [p.clave,x];
+          let k;
+          do { k=p.clave.replace(/ \d+$/, ' '+(++n)); } while (ctx.v.has(k));
+          return [k,x];
+        });
+        return guardar(lineas);
+      };
+      return [...altas.filter((d,i)=>altas.findIndex(x=>JSON.stringify(d)===JSON.stringify(x))===i)
+        .map(d=>boton('Solo uno · ' + d.texto + ' · ' + comoEs(d),()=>guardar([[p.clave,d]]))),
+        boton(altas.length===2 ? 'Son dos recibos' : 'Son ' + altas.length + ' recibos',separar)];
+    }
+    const pagado = p.variantes?.find(q=>q.datos?.dicho==='pagado');
+    if (!pagado || !p.variantes.some(q=>!q.datos)) return null;
+    return [boton('Mantener como pagado',()=>guardar([[p.clave,pagado.datos],...retira(p.clave)])),
+      quitar(p.clave,'Mantener quitado',retira(p.clave))];
+  };
+  // Dos operaciones sucesivas pueden haberse cruzado. Recorrer la cadena
+  // desde la última salida y volver a calcular cada saldo desde el principal.
+  const recomponer = (padre, deudas) => {
+    if (deudas.length < 2 || deudas.some(q=>!q.datos || q.datos.pagado)) return null;
+    const partes = lista(ctx.v,'pago').filter(q=>q.datos.deuda===padre);
+    if (!partes.length || partes.some(q=>q.varios)) return null;
+    const totales = new Set([...partes,...deudas].map(q=>q.datos.principalDeuda).filter(Number.isSafeInteger));
+    const ultimas = partes.filter(q=>!partes.some(r=>r.datos.anterior===q.clave));
+    if (totales.size!==1 || ultimas.length!==1) return [];
+    const [principal] = totales, camino=[];
+    let cursor = ultimas[0];
+    while (cursor && !camino.includes(cursor)) {
+      camino.unshift(cursor);
+      cursor=partes.find(q=>q.clave===cursor.datos.anterior);
+    }
+    if (cursor || camino.length!==partes.length) return [];
+    let resto=principal, anterior=null;
+    const cambios = camino.map(q=>{
+      resto-=q.datos.importe;
+      const nueva = {...q.datos,anterior,resto,principalDeuda:principal};
+      anterior=q.clave;
+      return [q.clave,nueva];
+    });
+    if (resto<=0) return [];
+    const opciones=new Map();
+    for (const {datos:d} of deudas) {
+      const texto = 'Vale: ' + d.texto + ' · pagado ' + euros(principal-resto) + ' · quedan ' + euros(resto) +
+        (d.vence ? ' hasta el ' + larga(d.vence) : ' sin fecha');
+      const saldo = {...d,importe:resto,principalDeuda:principal,ultimaParte:anterior};
+      opciones.set(texto,boton(texto,()=>guardar([[padre,saldo],...cambios])));
+    }
+    return [...opciones.values()];
+  };
+  // Solo recuperar el saldo retirado si corresponde exactamente a estas
+  // partes. Un historial contradictorio sigue pendiente de revisión.
+  const recuperable = clave => {
+    const retiradas = ctx.v.get(clave);
+    if (retiradas?.ids.length !== 1 || retiradas.distintos[0].datos) return null;
+    const ids = retiradas.distintos[0].antes ?? [];
+    const anteriores = (ctx.manuales ?? []).filter(m=>m.clave===clave && ids.includes(m.id));
+    const saldo = anteriores[0]?.datos;
+    if (!saldo?.ultimaParte || saldo.pagado || saldo.importe <= 0 ||
+        !Number.isSafeInteger(saldo.principalDeuda) ||
+        ids.some(id=>!anteriores.some(m=>m.id===id)) ||
+        anteriores.some(m=>JSON.stringify(m.datos)!==JSON.stringify(saldo))) return null;
+    const partes = new Map((partesDe.get(clave) ?? []).map(x=>[x.clave,x]));
+    let total = saldo.importe, k = saldo.ultimaParte;
+    while (k) {
+      const parte = partes.get(k);
+      if (!parte || parte.varios || !parte.datos.pagado || parte.datos.resto !== total ||
+          parte.datos.principalDeuda !== saldo.principalDeuda || !(parte.datos.importe>0)) return null;
+      total += parte.datos.importe;
+      partes.delete(k);
+      k = parte.datos.anterior;
+    }
+    return !partes.size && total === saldo.principalDeuda ? saldo : null;
+  };
+  const conflictoParte = p => {
+    if (sinDeuda(p)) {
+      const clave = p.datos.deuda, saldo = recuperable(clave);
+      if (saldo?.ultimaParte !== p.clave) return [];
+      return [boton('Recuperar deuda', () => guardar([[clave,saldo]]))];
+    }
+    const esParte = Boolean(p.datos.deuda);
+    const raiz = esParte ? p.datos.deuda : p.clave;
+    const conjunto = recomponer(raiz,ctx.v.get(raiz)?.distintos ?? []);
+    if (conjunto) return esParte ? [] : conjunto;
+    const hija = esParte ? p.clave : p.datos.ultimaParte;
+    if (!hija) return null;
+    const padre = esParte ? p.datos.deuda : p.clave;
+    const salidas = ctx.v.get(hija)?.distintos ?? [], deudas = ctx.v.get(padre)?.distintos ?? [];
+    if (salidas.length <= 1 && deudas.length <= 1) return null;
+    if (!esParte) return [];
+    const opciones = [];
+    for (const {datos:s} of salidas) for (const {datos:d} of deudas) {
+      if (!d || d.pagado || (s ? s.deuda !== padre || d.ultimaParte !== hija || s.resto !== d.importe : d.ultimaParte === hija)) continue;
+      const texto = s ? comoEs(s) : 'parte quitada';
+      opciones.push(boton('Vale: ' + texto + ' · quedan ' + euros(d.importe) + (d.vence ? ' hasta el ' + larga(d.vence) : ''), () =>
+        guardar([[padre,d],[hija,s]])));
+    }
+    return opciones;
+  };
   const elige = (p) => { const hay = (p.variantes ?? []).filter((q) => q.datos), mismo = new Set(hay.map(({ datos: x }) => JSON.stringify([x.es, x.noSon, x.distinto]))).size === 1;
     return [...new Map(hay.map((q) => [`Vale: ${comoEs(q.datos)}`, q.datos]))].map(([t, { es, noSon, distinto, ...x }]) => boton(t, () => guardar([[p.clave, { ...x, ...(mismo ? { ...(es ? { es } : {}), ...(noSon ? { noSon } : {}), ...(distinto ? { distinto } : {}) } : {}) }], ...retira(p.clave)]))); };
   const decir = (p) => { const xs = ctx.d.dudosos?.[p.clave]; if (!xs || !aclara(p.clave) || (p.varios && !p.cual)) return [];
@@ -431,13 +716,14 @@ function pagos(cont) {
       ...(suyos.todos.length ? [boton(suyos.mudo ? 'Es el que sale sin nombre' : 'No es ninguno', () => di({ noSon: junta(p.cual ? [] : [noSon, es].flat(), suyos.todos) }))] : []),
       ...(suyos.con.length ? [boton('Son pagos distintos', () => di({ ...lleva, distinto: junta(dist.distinto, suyos.con) }))] : [])]; };
   conLista(cont, { nuevo: 'Apuntar otro pago', vacio: true, items: [...banco, ...deE, ...mios.map((p) => ({ ...p, texto: `${p.datos.texto}: ${p.varios && !p.cual ? 'hay dos datos distintos' : p.datos.importe == null ? 'falta el importe' : euros(p.datos.importe)}`,
-    nota: ((n) => (n && !p.varios ? `«${n}». ` : ''))(p.datos.es ?? nombreRecibo(p.clave)) + (aclara(p.clave) ? dudaDe(p.clave) : '') + (chocan(p) ? 'En otro aparato se ha dicho que ya está pagado. Di cuál vale. ' : '') + (yaDicho(p) ? 'Dicho aquí que ya está pagado' : p.variantes ? `${p.variantes.map((q) => `${q.quien}: ${comoEs(q.datos)}`).join(' · ')}` : p.datos.pagado ? `Pagado el ${hora(p.datos.pagado)}` : `${p.datos.vence ? `Hasta el ${larga(p.datos.vence)}` : 'Falta la fecha'}${p.datos.con === 'aparte' ? ` · con ${p.datos.conQue}` : p.datos.con ? '' : ' · no dice con qué dinero'}`),
-    botones: (corregir) => [...decide(p), ...elige(p), ...decir(p), ...(yaDicho(p) ? [] : [boton(p.datos.pagado ? 'Corregir' : 'Corregir o marcar pagado', () => corregir())]), quitar(p.clave, 'Quitar', retira(p.clave))] })), ...vistos],
+    nota: (sinDeuda(p) ? 'Se quitó la deuda. ' : partesDe.has(p.clave) ? 'Para quitar la deuda revisa primero las partes pagadas. ' : '') + (p.datos.excel ? 'Vinculado a ' + p.datos.excel + '. ' : '') + ((n) => (n && !p.varios ? `«${n}». ` : ''))(p.datos.es ?? nombreRecibo(p.clave)) + (aclara(p.clave) ? dudaDe(p.clave) : '') + (chocan(p) ? 'En otro aparato se ha dicho que ya está pagado. Di cuál vale. ' : '') + (yaDicho(p) ? 'Dicho aquí que ya está pagado' : p.variantes ? `${p.variantes.map((q) => `${q.quien}: ${comoEs(q.datos)}`).join(' · ')}` : p.datos.pagado ? `Pagado el ${hora(p.datos.pagado)}` : `${p.datos.vence ? `Hasta el ${larga(p.datos.vence)}` : 'Falta la fecha'}${p.datos.con === 'aparte' ? ` · con ${p.datos.conQue}` : p.datos.con ? '' : ' · no dice con qué dinero'}`),
+    botones: (corregir, sitio) => resolverRecibo(p) ?? conflictoParte(p) ?? [...enlaces(p, sitio), ...(!p.varios && !p.datos.pagado && !yaDicho(p) && p.datos.con === 'cuenta' && p.datos.importe > 1 && !p.clave.startsWith('pago|recibo ') && !p.clave.startsWith(DEL_EXCEL) && !p.datos.excel ? [boton('He pagado una parte', () => parteDePago(p, sitio))] : []), ...decide(p), ...elige(p), ...decir(p), ...(yaDicho(p) ? [] : [boton(p.datos.pagado ? 'Corregir' : 'Corregir o marcar pagado', () => corregir())]), ...(p.datos.deuda ? [quitarParte(p)] : partesDe.has(p.clave) ? [] : [quitar(p.clave, 'Quitar', retira(p.clave))])] })), ...vistos],
   formu: (clave, v, dejar) => formulario({
-    texto: { texto: '¿Qué hay que pagar?', valor: v.texto }, importe: { texto: 'Importe', tipo: 'euros', valor: v.importe, nota: 'Si no lo sabes, déjalo vacío: la cuenta saldrá incompleta.' },
+    texto: { titulo: clave ? 'Corrigiendo · ' + v.texto : 'Pago nuevo', texto: '¿Qué hay que pagar?', valor: v.texto }, importe: { texto: 'Importe', tipo: 'euros', valor: v.importe, nota: 'Si no lo sabes, déjalo vacío: la cuenta saldrá incompleta.' },
     vence: { texto: '¿Hasta qué día se puede pagar?', tipo: 'dia', valor: v.vence }, con: { texto: '¿Con qué dinero se paga?', tipo: 'uno', ops: CON, valor: v.con ?? '' },
     conQue: { texto: '¿Con cuál?', valor: v.conQue, si: (x) => x.con === 'aparte', nota: 'Por ejemplo: la caja de esa mañana.' },
     ya: { texto: 'Ya está pagado', tipo: 'si', valor: v.pagado }, pagado: { texto: '¿Cuándo se pagó?', tipo: 'momento', valor: v.pagado ?? yaSon(), si: (x) => x.ya }, de: { texto: '¿De dónde salió?', tipo: 'uno', ops: [['caja', 'En efectivo'], ['banco', 'Por el banco']], valor: v.de ?? 'caja', si: (x) => x.ya && x.con !== 'aparte' },
+    sitio: { texto: '¿De qué sitio?', tipo: 'uno', ops: [['', 'Sin precisar'], ['casa', 'Casa'], ['estanco', 'Estanco']], valor: v.sitio ?? '', si: (x) => x.ya && x.con !== 'aparte' && x.de === 'caja' },
   }, (x) => {
     if (!x.texto) return 'Pon qué es';
     if (x.con === 'aparte' && !x.conQue) return 'Di con qué dinero se paga';
@@ -446,7 +732,13 @@ function pagos(cont) {
     const raro = lejos(x.vence, 'El último día para pagar') ?? (x.ya ? lejos(x.pagado, 'El día en que se pagó') : null); if (raro) return raro;
     // Qué recibo es se conserva al corregir. Si dos aparatos no están de acuerdo, no: se vuelve a preguntar.
     const { ya, ...resto } = x, mio = mios.find((m) => m.clave === clave), { es, noSon, iguales, distinto } = mio?.varios ? { iguales: nombreRecibo(clave) && mio.datos.iguales } : mio?.datos ?? v;
-    return guardar([[clave ?? nuevaClave('pago'), { ...resto, ...(es ? { es } : {}), ...(iguales ? { iguales } : {}), ...(noSon ? { noSon } : {}), ...(distinto ? { distinto } : {}), ...(clave && !x.ya && (mio?.datos.dicho || retira(clave).length) ? { dicho: 'pagar' } : {}), vence: x.vence || null, con: x.con || null }], ...(clave ? retira(clave) : [])]);
+    if (v.deuda) return ajustarParte(clave, v, resto);
+    if (v.ultimaParte) {
+      if (x.importe !== v.importe || x.con !== v.con) return 'Corrige primero la parte pagada para no cambiar el total';
+      resto.ultimaParte=v.ultimaParte;
+      resto.principalDeuda=v.principalDeuda;
+    }
+    return guardar([[clave ?? nuevaClave('pago'), { ...resto, ...(v.excel ? { excel: v.excel } : {}), ...(es ? { es } : {}), ...(iguales ? { iguales } : {}), ...(noSon ? { noSon } : {}), ...(distinto ? { distinto } : {}), ...(clave && !x.ya && (mio?.datos.dicho || retira(clave).length) ? { dicho: 'pagar' } : {}), vence: x.vence || null, con: x.con || null }], ...(clave ? retira(clave) : [])]);
   }, { dejar }).f });
 }
 
@@ -456,8 +748,26 @@ function mueve(cont) {
   // Sin ningún archivo no se sabe cómo se llaman: se apunta de todas juntas.
   const vistas = (ctx.d.huchas ?? []).concat(ctx.d.recogidas ?? []).filter((x) => !x.junto && !x.junta).map((x) => x.maquina), maquinas = vistas.length ? [...new Set(vistas)].sort() : [JUNTO.hucha];
   const EFECTIVO = [['', 'No lo sé'], ['casa', 'En casa'], ['estanco', 'En el estanco']], deSitio = (x) => ['alBanco', 'delBanco', 'recojo'].includes(x.que) || (x.que === 'entra' && x.en === 'caja');
-  const items = lista(ctx.v, 'mueve').filter((m) => m.datos.cuando > (ctx.d.recuento?.cuando ?? '')).sort((a, b) => b.datos.cuando.localeCompare(a.datos.cuando));
-  conLista(cont, { nuevo: 'Apuntar otro', items: items.map((m) => ({ ...m, texto: `${m.datos.que === 'entra' ? m.datos.texto : m.datos.que === 'recojo' ? (m.datos.junta ? 'Recogido de las máquinas' : `Recogido de ${m.datos.maquina}`) : QUE.find(([k]) => k === m.datos.que)[1]}: ${euros(m.datos.importe)}`, nota: `${hora(m.datos.cuando)} · ${m.quien}`, botones: (corregir) => [boton('Corregir', () => corregir()), quitar(m.clave)] })),
+  const describe = m => !m ? 'quitado' : [QUE.find(([k])=>k===m.que)?.[1], m.texto, m.maquina, m.sitio, m.en, m.queda==='si'?'queda dinero':m.queda==='no'?'vaciada':'', euros(m.importe), hora(m.cuando)].filter(Boolean).join(' · ');
+  const comparar = m => (ctx.d.porRevisar?.[m.clave] ?? []).flatMap(q=>{
+    const respuesta = valor=>{
+      const cotejo = {...m.datos.cotejo};
+      if (valor) cotejo[q.ref]=valor;
+      else delete cotejo[q.ref];
+      return guardar([[m.clave,{...m.datos,cotejo}]]);
+    };
+    const cual = q.codigo+' · '+hora(q.cuando)+' · '+euros(q.importe)+' · '+q.sitio;
+    if (q.eleccion==='mismo' || q.eleccion==='otro') {
+      const texto = q.eleccion==='mismo' ? 'Mismo movimiento' : 'Movimiento distinto';
+      return [boton(texto+' · '+cual+' · Rectificar',()=>respuesta(null))];
+    }
+    return [...(q.compatible ? [boton('Es el mismo · '+cual,()=>respuesta('mismo'))] : []),
+      boton('Es otro · '+cual,()=>respuesta('otro'))];
+  });
+  const items = lista(ctx.v, 'mueve').filter((m) => ctx.d.porRevisar?.[m.clave] || m.varios || m.datos.cuando > (ctx.d.recuento?.cuando ?? '')).sort((a, b) => b.datos.cuando.localeCompare(a.datos.cuando));
+  conLista(cont, { nuevo: 'Apuntar otro', items: items.map((m) => m.varios ? { ...m, texto:'El movimiento tiene dos versiones', nota:'Elige cuál vale para cerrar la cuenta',
+      botones: () => m.variantes.map(q=>boton('Vale: ' + describe(q.datos),()=>guardar([[m.clave,q.datos]]))) }
+    : ({ ...m, texto: `${m.datos.que === 'entra' ? m.datos.texto : m.datos.que === 'recojo' ? (m.datos.junta ? 'Recogido de las máquinas' : `Recogido de ${m.datos.maquina}`) : QUE.find(([k]) => k === m.datos.que)[1]}: ${euros(m.datos.importe)}`, nota: `${hora(m.datos.cuando)} · ${m.quien}`, botones: (corregir) => [...comparar(m),boton('Corregir', () => corregir()), quitar(m.clave)] })),
     formu: (clave, v, dejar) => formulario({
       que: { texto: '¿Qué ha pasado?', tipo: 'uno', ops: QUE, valor: v.que ?? 'aCasa', nota: 'De casa al estanco, o al revés, no cambia cuánto dinero hay: solo dónde está.' }, texto: { texto: '¿Qué es?', valor: v.texto, si: (x) => x.que === 'entra', nota: 'Por ejemplo, un préstamo. Las ventas no se apuntan aquí: vienen en los archivos.' },
       maquina: { texto: '¿De qué máquina?', tipo: 'uno', ops: [...(maquinas.length > 1 ? [['', 'Elige una']] : []), ...[...new Set([...maquinas, ...(v.maquina ? [v.maquina] : [])])].map((m) => [m, m])], valor: v.maquina ?? (maquinas.length > 1 ? '' : maquinas[0]), si: (x) => x.que === 'recojo' },
@@ -559,7 +869,7 @@ export function pintarMano(nuevo) {
     if (!f) {
       const caja = el('details', 'fila'), s = el('summary', 'linea'), dentro = el('div', 'cuerpo'); f = { caja, texto: el('span') };
       s.append(el('span', '', x.titulo), f.texto); caja.append(s, dentro);
-      f.montar = () => { dentro.replaceChildren(); x.montar(dentro); };
+      f.montar = () => { if (x.id === 'pagos') f.vista = ctx.v; dentro.replaceChildren(); x.montar(dentro); };
       caja.addEventListener('toggle', () => { if (!caja.open) { dentro.replaceChildren(); pintarMedias(); return; } decir(''); f.montar(); for (const o of montadas.values()) if (o !== f) o.caja.open = false; });
       montadas.set(x.id, f);
     }

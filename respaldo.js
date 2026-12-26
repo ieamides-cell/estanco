@@ -2,7 +2,7 @@
 import { leerCopia, abrirCopia, estadoCopia, anotaCopia, copiaApuntada, fecha, sello } from './copia.js';
 import { hojas } from './hojas.js';
 import { libro } from './excel.js';
-import { deCarpeta, copiar, recuperar, diceMios } from './originales.js';
+import { controlCarpeta, deCarpeta, copiar, recuperar, diceMios } from './originales.js';
 import { carpetaAbierta } from './carpeta.js';
 import * as almacen from './almacen.js';
 import * as puerta from './puerta.js';
@@ -85,13 +85,23 @@ async function unaCopia() {
   const t = await almacen.leerAjuste(MIOS) ?? {}, llave = mio.con().llave;
   const sigue = () => ctx?.familia === llave.familia, apunta = async (sabe) => { t.sabe = sabe; if (sigue()) await almacen.guardarAjuste(MIOS, t); };
   try {
-    const hay = await deCarpeta(c); if (t.sello === hay.sello && t.familia === llave.familia && !t.faltan?.length && Date.now() - t.cuando < CADA) return;
+    const hay = await deCarpeta(c);
+    if (hay.enCurso) return;
+    if (hay.pendiente) throw Object.assign(new Error('La recuperación está pendiente de revisión. Conservo la copia anterior'),{dicho:true});
+    const control = await controlCarpeta(t,c);
+    const misma = t.carpetas.indexOf(control) === t.ultima;
+    if (misma && hay.entera && !t.desde && t.sello === hay.sello && t.familia === llave.familia && !t.faltan?.length && Date.now() - t.cuando < CADA) return;
     if (sigue()) { enMarcha = true; pintarMios(t); }
     const lista = await hay.lista(), diarios = lista.filter((a) => a.indice).length;
-    const r = await copiar({ hay: lista, con: mio.con(), llaveDe: mio.llaveDe, drive: DRIVE, sabe: t.sabe, apunta, sigue }); if (!r) return;
-    if (!hay.entera || diarios < (t.diarios ?? 0)) throw new Error('la carpeta de cada día no está entera'); // lo que había se ha copiado, pero no se da por comprobado
-    Object.assign(t, { diarios, sello: hay.sello, familia: llave.familia, cuando: Date.now(), total: r.total - r.faltan.length, faltan: r.faltan, desde: null }); await apunta(t.sabe ?? {});
-  } catch (e) { console.error(e); t.desde ??= Date.now(); await apunta(t.sabe ?? {}); } finally { enMarcha = false; }
+    // Conservar la última copia coherente. Un libro más reciente sin sus
+    // documentos daría una cifra distinta al recuperar en otro ordenador.
+    if (hay.indiceDanado || diarios < control.diarios) throw new Error('la carpeta de cada día no está entera');
+    const r = await copiar({ hay: lista, completa: hay.entera, con: mio.con(), llaveDe: mio.llaveDe, drive: DRIVE, sabe: t.sabe, apunta, sigue }); if (!r) return;
+    if (!hay.entera) throw new Error('la carpeta de cada día no está entera');
+    control.diarios = diarios;
+    t.motivo = '';
+    Object.assign(t, { ultima: t.carpetas.indexOf(control), diarios, sello: hay.sello, familia: llave.familia, cuando: Date.now(), total: r.total - r.faltan.length, faltan: r.faltan, desde: null }); await apunta(t.sabe ?? {});
+  } catch (e) { if (e.dicho) t.motivo = e.message; else console.error(e); t.desde ??= Date.now(); await apunta(t.sabe ?? {}); } finally { enMarcha = false; }
   await mirarMios();
 }
 // Una copia a la vez, sin hacer esperar a nadie.
@@ -99,11 +109,20 @@ export const copiarOriginales = () => (copiando ??= unaCopia().catch((e) => { co
 
 $('recuperarMios').addEventListener('click', (ev) => conBoton(ev.target, async (mio, dice) => {
   const c = await window.showDirectoryPicker({ id: 'recuperar', mode: 'readwrite' });
-  const r = await recuperar({ carpeta: c, drive: DRIVE, llaveDe: mio.llaveDe, sigue: () => Boolean(ctx), dice: (n, de) => dice(`Bajando ${n} de ${de}…`, true) }); if (!r) return;
-  // La carpeta recuperada puede traer menos que la perdida: la copia empieza a contar otra vez desde ella.
-  const t = await almacen.leerAjuste(MIOS); if (t?.diarios) { delete t.diarios; await almacen.guardarAjuste(MIOS, t); }
-  const van = (n, que) => (n ? ` ${n === 1 ? 'Un paquete no se ha podido' : `${n} paquetes no se han podido`} ${que}.` : '');
-  dice(`Recuperados ${r.archivos} archivos y comprobados uno a uno.${van(r.sinAbrir, 'abrir')}${r.sinBajar ? `${van(r.sinBajar, 'bajar')} Prueba otra vez en otra carpeta vacía.` : r.sirve ? ' Esa carpeta ya sirve para la aplicación.' : ' Faltan los Excel y su lista: no estaban en la copia. Díselo a Claude.'}`, !r.sinAbrir && !r.sinBajar && r.sirve);
+  const elegirIncompleta = (entera,parcial) => window.confirm(`Hay una copia completa del ${entera} y otra más reciente del ${parcial}, incompleta. ¿Quieres rescatar los archivos de la más reciente? Si cancelas, se recuperará la completa.`);
+  const r = await recuperar({ carpeta: c, drive: DRIVE, elegirIncompleta, llaveDe: mio.llaveDe, sigue: () => Boolean(ctx), dice: (n, de) => dice(`Bajando ${n} de ${de}…`, true) }); if (!r) return;
+  const otras = r.otrosDiarios ? ` Quedan fuera ${r.otrosDiarios} documentos de otras copias.` : '';
+  if (r.incompleta || (!r.sirve && (r.sinBajar || r.sinAbrir))) {
+    const falta = r.faltan?.length ? ' Faltan ' + r.faltan.join(', ') + '.' : '';
+    const fechas = r.recuperada ? ` Copia recuperada del ${r.recuperada}.` : '';
+    const aviso = r.parcial ? ` Hay una copia incompleta del ${r.parcial}.` : '';
+    const paquetes = (r.sinBajar ? ' Sin descargar: '+r.sinBajar+'.' : '') + (r.sinAbrir ? ' Sin abrir: '+r.sinAbrir+'.' : '');
+    dice(`Recuperados ${r.archivos} archivos. Revisión pendiente.${fechas}${aviso}${falta}${paquetes}${otras} No uses esta carpeta para la cuenta hasta revisarla.`);
+    return;
+  }
+  const uso = r.sirve ? 'Esa carpeta ya sirve para la aplicación.' : 'Faltan el libro y la lista de los Excel. Dejo la carpeta pendiente de revisión.';
+  const aviso = r.sinBajar || r.sinAbrir ? ' Hay paquetes anteriores que no se han podido leer. Esta copia está completa.' : '';
+  dice(`Recuperados ${r.archivos} archivos y comprobados uno a uno. ${uso}${aviso}${otras}`,r.sirve);
 }));
 
 export function pintarRespaldo(nuevo) {

@@ -27,13 +27,35 @@ export function calendarioDe(bytes) {
   return { tipo: 'calendario', foto: true, clave: 'calendario', datos: { dias, cp, desde: orden[0], hasta: orden.at(-1) }, texto: `Calendario: ${ped.length} sacas y ${fiestas} fiestas, hasta el ${corta(orden.at(-1))}/${orden.at(-1).slice(0, 4)}` };
 }
 const ultima = (lecturas, tipo) => lecturas.filter((l) => l.tipo === tipo).reduce((a, l) => (!a || `${l.cuando}|${l.leido}` > `${a.cuando}|${a.leido}` ? l : a), null);
-export const calendario = (lecturas) => ultima(lecturas, 'calendario')?.datos ?? { dias: [], cp: null };
+// Las entregas pertenecen al año de su pedido, incluso si cruzan el 31/12.
+function porAnio(l) {
+  const de = clase => l.datos.dias.filter(x=>x.clase===clase).sort((a,b)=>a.dia.localeCompare(b.dia));
+  const pedidos = de('pedido'), entregas = de('entrega');
+  const origen = new Map(entregas.map((x,i)=>[x,pedidos[i]?.dia]));
+  return Map.groupBy(l.datos.dias,x=>(origen.get(x) || x.dia).slice(0,4));
+}
+export function calendariosVigentes(lecturas) {
+  const por = new Map();
+  for (const l of lecturas.filter(x=>x.tipo==='calendario')) {
+    for (const [anio,dias] of porAnio(l)) {
+      const otro = por.get(anio);
+      if (!otro || ultima([otro.l,l],'calendario')===l) por.set(anio,{l,dias});
+    }
+  }
+  return [...por.values()];
+}
+export function calendario(lecturas) {
+  const dias = calendariosVigentes(lecturas).flatMap(x=>x.dias);
+  if (!dias.length) return { dias: [], cp: null };
+  const orden = dias.map(x=>x.dia).sort();
+  return { dias, cp:ultima(lecturas,'calendario').datos.cp, desde:orden[0], hasta:orden.at(-1) };
+}
 
 // Las fiestas del archivo, como si estuvieran puestas a mano. Lo que haya dicho una persona manda.
 export function conFiestas(v, lecturas) {
-  const l = ultima(lecturas, 'calendario'); if (!l) return v;
+  const vigentes = calendariosVigentes(lecturas); if (!vigentes.length) return v;
   const r = new Map(v);
-  for (const x of l.datos.dias) { const clave = `fiesta|${x.dia}`; if (DE_AQUI.includes(x.clase) && !dato(v, clave)) r.set(clave, { clave, ids: v.get(clave)?.ids ?? [], distintos: [{ id: clave, clave, datos: { nombre: x.texto, calendario: true }, quien: 'el calendario', creado: l.leido }] }); }
+  for (const {l,dias} of vigentes) for (const x of dias) { const clave = `fiesta|${x.dia}`; if (DE_AQUI.includes(x.clase) && !dato(v, clave)) r.set(clave, { clave, ids: v.get(clave)?.ids ?? [], distintos: [{ id: clave, clave, datos: { nombre: x.texto, calendario: true }, quien: 'el calendario', creado: l.leido }] }); }
   return r;
 }
 

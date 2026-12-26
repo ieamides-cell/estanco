@@ -5,7 +5,8 @@ import { leerArchivos } from './archivos.js';
 import { leerDiario, leidosDe } from './diario.js';
 import { PROGRAMA } from './version.js';
 import { ARCHIVO } from './calendario.js';
-import { corta } from './dinero.js';
+import { controlCarpeta, rescatePendiente } from './originales.js';
+import { corta, euros } from './dinero.js';
 import * as almacen from './almacen.js';
 
 const $ = (id) => document.getElementById(id), CLAVE = 'carpeta', VISTOS = 'vistosDiario', puede = 'showDirectoryPicker' in window;
@@ -21,17 +22,35 @@ async function mirar(pidiendo, lecturas, turnos) {
   sabe.permiso = await c.queryPermission({ mode: 'read' }); if (sabe.permiso !== 'granted' && pidiendo) sabe.permiso = await c.requestPermission({ mode: 'read' });
   if (sabe.permiso !== 'granted') return null;
   const dame = async (n) => { try { return new Uint8Array(await (await (await c.getFileHandle(n)).getFile()).arrayBuffer()); } catch (e) { if (e.name === 'NotFoundError') return null; throw e; } };
+  const revision = async () => {
+    const archivo = async (dir, n) => {
+      try { const f = await (await dir.getFileHandle(n)).getFile(); return [f.lastModified, f.size]; }
+      catch (e) { if (e.name === 'NotFoundError') return null; throw e; }
+    };
+    if (await rescatePendiente(c)) {
+      sabe.rescate = true;
+      return null;
+    }
+    if (await archivo(c, 'DIA_EN_CURSO')) return null;
+    const diario = await c.getDirectoryHandle('DIARIO').catch((e) => { if (e.name !== 'NotFoundError') throw e; });
+    return JSON.stringify([await archivo(c, 'LIBRO_2027.csv'), diario && await archivo(diario, 'INDICE.csv')]);
+  };
+  const corte = await revision();
+  if (!corte) { sabe.fallo = sabe.rescate ? 'La recuperación está pendiente de revisión. No uses esta carpeta para la cuenta' : 'El chat aún no ha terminado de guardar el día'; return null; }
   // El calendario del año va en la misma carpeta. Entra como si se metiera a mano, con las mismas comprobaciones.
   const cal = await c.getFileHandle(ARCHIVO).then((h) => h.getFile()).catch(() => null), { nuevas, res } = cal ? await leerArchivos([cal], lecturas, []) : { nuevas: [], res: [] };
   sabe.calendario = res.find((x) => x.estado === 'error')?.texto ?? '';
   // Los descargados de cada día. Una versión nueva puede entender más cosas: vuelve a abrir los que no le servían a la anterior.
-  const v = await almacen.leerAjuste(VISTOS), dia = await leerDiario(c, lecturas, turnos, v?.de === PROGRAMA ? v.ids : []);
-  if (dia) { const mal = dia.res.find((x) => x.estado === 'error'); leido.leidos += leidosDe(dia.res); leido.falloDia = dia.fallo || (dia.faltan.length ? `No encuentro «${dia.faltan[0]}», que estaba guardado. Díselo a Claude` : mal ? `«${mal.archivo}»: ${mal.texto}` : leido.falloDia); }
-  if (dia) await almacen.guardarAjuste(VISTOS, { de: PROGRAMA, ids: pidiendo ? [...dia.vistos, ...dia.malos] : dia.vistos });
+  const v = await almacen.leerAjuste(VISTOS), dia = await leerDiario(c, lecturas, turnos, v?.de === PROGRAMA ? v.ids : [], !pidiendo && v?.de === PROGRAMA ? v.malos : []);
+  if (dia?.fallo) { sabe.fallo = dia.fallo; return null; }
+  if (dia) { const mal = dia.res.find((x) => x.estado === 'error'); leido.leidos += leidosDe(dia.res); leido.falloDia = (dia.faltan.length ? `No encuentro «${dia.faltan[0]}», que estaba guardado. Díselo a Claude` : mal ? `«${mal.archivo}»: ${mal.texto}` : leido.falloDia); }
+  sabe.falloDia = dia?.faltan.length || dia?.malos.length;
   // Ya leídos, los de ahora y los de antes: si los de esta carpeta son más antiguos que los de otro aparato, no se leen otra vez.
   const otros = { calendario: nuevas.find((l) => l.tipo === 'calendario') ?? null, dia: dia?.nuevas ?? [] }, leidos = lecturas.filter((l) => l.tipo === 'actuales'), ids = leidos.map((l) => l.id);
   // El libro de 2027 manda. Si ya se usaba y no aparece, no se vuelve a los Excel por las buenas: se dice y se sigue con lo último leído.
   const lib = await leerLibro(dame, ids) ?? (actualDe(lecturas)?.datos.libro ? { fallo: 'No encuentro el libro de 2027 en la carpeta', libro: true } : null);
+  if (await revision() !== corte) { sabe.fallo = 'El día cambió mientras lo leía'; return null; }
+  if (dia) await almacen.guardarAjuste(VISTOS, { de: PROGRAMA, ids: dia.vistos, malos: dia.malos });
   if (lib && (lib.fallo || (lib.lectura ?? leidos.find((l) => l.id === lib.igual))?.datos.filas.length)) { sabe.fallo = lib.fallo; sabe.libro = true; return { libros: lib.lectura ? [lib.lectura] : [], ...otros }; }
   const r = await leerActuales(dame, [...ids, vacios?.id]);
   if (r.sinHoja) vacios = r;
@@ -43,6 +62,7 @@ export const mirarCarpeta = (pidiendo, lecturas = [], turnos = []) => (ahora = a
 
 // La carpeta, solo si ya se puede mirar. No pregunta nada.
 export async function carpetaAbierta() { const c = await almacen.leerAjuste(CLAVE); return c && await c.queryPermission({ mode: 'read' }) === 'granted' ? c : null; }
+export const rescateSinRevisar = () => Boolean(sabe.rescate);
 export const hayCarpeta = () => Boolean(sabe.hay), faltaPermiso = () => Boolean(sabe.hay && sabe.permiso && sabe.permiso !== 'granted');
 // Cuando ya no se está mirando.
 export const estadoCarpeta = async () => { await ahora; return { ...sabe }; };
@@ -63,6 +83,21 @@ export function diceActualizar({ hay, permiso, fallo, sinHoja, libro, nuevo, de,
 
 export function pintarCarpeta(l, d) {
   const pide = faltaPermiso(), libro = Boolean(l?.datos.libro);
+  const problema = pide || sabe.fallo || sabe.falloDia || sabe.sinHoja;
+  $('estadoLectura').textContent = problema ? 'Última lectura sin comprobar. ' + (sabe.fallo || (pide ? 'Falta permiso para leer la carpeta.' : 'Hay archivos pendientes de revisar.')) : '';
+  const registro = l?.datos.registro ?? [];
+  $('registroChat').hidden = !registro.length;
+  $('resumenChat').textContent = registro.length ? 'Apuntado por el chat · ' + registro[0].fecha : '';
+  $('listaChat').replaceChildren(...registro.map((r) => {
+    const li = document.createElement('li');
+    const titulo = r.tipo === 'recuento' ? 'Contado' : r.concepto;
+    const dia = r.dia ? (r.estado === 'pendiente' ? 'previsto para el ' : '') + corta(r.dia) : '';
+    const hecho = [dia,r.hora].filter(Boolean).join(' a las ');
+    const anotado = !hecho || r.fecha !== registro[0].fecha ? 'anotado el '+r.fecha : '';
+    li.textContent = [r.sustituido ? 'Sustituido' : '', titulo, r.lugar, r.estado,
+      r.importe == null ? 'sin importe' : euros(r.importe), hecho, anotado].filter(Boolean).join(' · ');
+    return li;
+  }));
   $('tituloActuales').textContent = libro ? 'El libro de 2027' : 'Números de los Excel';
   $('tituloParaExcel').textContent = libro ? 'Para quien lleva el libro' : 'Para los chats de los Excel'; $('notaParaExcel').textContent = `Tú no tienes que hacer nada. Lo ${libro ? 'arregla el ARQUITECTO en el libro' : 'arreglan ellos en los libros'}.`;
   $('resumenActuales').textContent = sabe.fallo ? 'mira esto' : pide ? 'toca «Actualizar»' : l ? `del ${corta(libro ? l.cuando : d?.desde ?? l.datos.actual)}` : 'sin leer';
@@ -74,6 +109,17 @@ export function pintarCarpeta(l, d) {
 
 export function prepararCarpeta(leer) {
   const con = (hacer) => async () => { aviso(); try { await hacer(); } catch (e) { if (e.name === 'AbortError') return; console.error(e); aviso('No ha podido ser. Prueba otra vez'); } };
-  $('elegirCarpeta').addEventListener('click', con(async () => { const c = await window.showDirectoryPicker({ id: 'actuales', mode: 'read' }); await almacen.guardarAjuste(CLAVE, c); await leer(true); if (!sabe.fallo && !sabe.sinHoja) aviso('Carpeta elegida', true); }));
+  $('elegirCarpeta').addEventListener('click', con(async () => { const c = await window.showDirectoryPicker({ id: 'actuales', mode: 'read' });
+    // Al actualizar desde una versión anterior, atribuir su mínimo a la
+    // carpeta que se estaba usando, antes de guardar la nueva.
+    const t = await almacen.leerAjuste('copiaOriginales');
+    if (t?.diarios && !t.carpetas?.length) {
+      const anterior = await almacen.leerAjuste(CLAVE);
+      if (anterior) {
+        await controlCarpeta(t, anterior);
+        await almacen.guardarAjuste('copiaOriginales', t);
+      }
+    }
+    await almacen.guardarAjuste(CLAVE, c); await leer(true); if (!sabe.fallo && !sabe.sinHoja) aviso('Carpeta elegida', true); }));
 }
-export function olvidarCarpeta() { sabe = {}; loLeido(); aviso(); for (const i of ['resumenActuales', 'diceActuales']) $(i).textContent = ''; }
+export function olvidarCarpeta() { $('registroChat').open = false; $('registroChat').hidden = true; sabe = {}; loLeido(); aviso(); for (const i of ['resumenActuales', 'diceActuales', 'estadoLectura', 'resumenChat', 'listaChat']) $(i).textContent = ''; }

@@ -31,7 +31,8 @@ export function porSitios(d, r, { hasta = '9', lleva = () => true } = {}) {
     else pon(...(l.sitio === 'estanco' || l.sitio === 'casa' ? (l.sitio === 'casa' ? casa : tienda) : suelto), l.texto, l.normal);
   }
   const xs = [...sitios.values()].map((s) => ({ ...s, importe: s.de.some((x) => x.importe == null) ? null : s.de.reduce((q, x) => q + x.importe, 0) }));
-  return { sitios: xs, total: xs.some((s) => s.importe === null) ? null : xs.reduce((q, s) => q + s.importe, 0) };
+  const sinCorte = r.incompleta?.some(t=>t.startsWith('El corte cero'));
+  return { sitios: xs, total: sinCorte || xs.some((s) => s.importe === null) ? null : xs.reduce((q, s) => q + s.importe, 0) };
 }
 
 // «Se supone que tienes que tener tanto»: lo que tiene que haber en cada sitio al contar, y si no se puede saber, por qué.

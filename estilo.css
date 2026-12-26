@@ -239,6 +239,18 @@ html.letra main { zoom: 1.18; }
 #filasMargen p { margin: 8px 0; }
 html.tapado :is(#filasMargen p, #plan .cuanto, #planPagos .nota, #planVender p, #planCampos label, #filasUltimo .cuanto, #filasGemelos .cuanto, #resumenDesde, #filasDesde .cuanto, #filasDesde .nota, #resumenDonde, #resumenMotor, #filasMotor small, #filasMotor .cuanto, #filasDonde .cuanto, #filasPiezas .cuanto, #filasPagar, #filasCiclo .cuanto, #filasCiclo small, #filasPasadas .cuanto, #filasPasadas small, .supone .cuanto, .cuadra, .montones li span, #cifra, #cifra2, #sin, #ritmo, #segun .linea > span:last-child, #avisos li, #textoParte p, #manana, .tarea small, #lineas strong, #lineas small, #lineas h2 > span:last-child, #filasCamino .cuanto, #filasCamino small, #resumenCamino, #resumenDifs, #filasDifs .linea, #resumenSemana, #filasSemana, #resumenDeja, #filasDeja, #filasLibro, #resumenGastos, #filasGastos :is(ul, p), #dibujoCamino, #saleEnsayo, #camposEnsayo label, .fila > summary > span:last-child, .cuerpo .linea > :last-child, .cuerpo .puestos, .cuerpo .importe, #resumenActuales, #faltanCuenta) { filter: blur(9px); user-select: none; }
 html.tapado #cifra { filter: blur(16px); }
+html.tapado #saldoHoy { display: none; }
+#saldoHoy { margin: 16px 0 0; padding: 10px 14px; border-radius: 14px; background: #21035442; font-size: 15px; }
+#saldoHoy > div { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; overflow-wrap: anywhere; }
+#saldoHoy strong { text-align: right; font-variant-numeric: tabular-nums; }
+#saldoHoy .totalHoy { font-size: 18px; border-bottom: 1px solid #ffffff50; padding: 2px 0 8px; margin-bottom: 5px; }
+#estadoLectura:not(:empty) ~ #saldoHoy .totalHoy span::after { content: ' · anterior'; }
+#estadoLectura:not(:empty) ~ #cifra { opacity: .7; }
+html.tapado #listaChat { display: none; }
+#registroChat summary { padding: 12px 0 4px; font-size: 15px; }
+#listaChat { margin: 6px 0; max-height: 15rem; overflow: auto; font-size: 15px; }
+#listaChat li { padding: 8px 0; border-top: 1px solid #ffffff50; overflow-wrap: anywhere; }
+#estadoLectura:not(:empty) { margin: 8px 0; border-left: 4px solid #ffdc80; padding: 8px 10px; background: #30195788; }
 /* Lo escrito en una casilla de dinero, a puntos en cuanto se sale de ella */
 html.tapado #principal input:is([inputmode=decimal], [inputmode=numeric]):not(:focus) { -webkit-text-security: disc; }
 html.tapado #principal .suman { filter: blur(9px); }
@@ -279,3 +291,9 @@ html.tapado #principal .suman { filter: blur(9px); }
 @media (prefers-reduced-motion: reduce) { .marcha::after { animation: none; width: 100%; opacity: .6; } #cafe .humo path { animation: none; opacity: .8; } }
 /* En un ordenador no hay cámara a mano: solo se elige el archivo. */
 @media (hover: hover) and (pointer: fine) { #hacerFoto { display: none; } #cogerTicket { grid-template-columns: 1fr; } }
+
+.grupoPago { margin: 0 0 14px; padding: 12px; min-width: 0; border: 1px solid currentColor; border-radius: 12px; }
+.grupoPago label { display: flex; align-items: center; gap: 10px; padding: 10px 0; }
+.grupoPago input[type=checkbox] { width: 22px; height: 22px; flex: none; }
+.grupoPago button { margin: 4px; }
+html.tapado .grupoPago { visibility: hidden; }

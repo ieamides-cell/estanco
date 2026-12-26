@@ -97,7 +97,7 @@ export function calcular(d, apuntes = []) {
       if (p.con === 'aparte' || p.pagado <= foto(p.de, p)) continue;
       restan.add(p.recibo);
       if (p.importe == null) incompleta.push(p.texto); else if (p.de === 'banco' && entreBancos(p.pagado)) enDuda(p.texto, -p.importe, p.pagado);
-      pon('hay', `Pagado: ${p.texto}`, p.importe == null ? null : -p.importe, `pagado el ${corta(p.pagado)}`, { extra: p.de === 'banco', sitio: p.de === 'banco' ? 'banco' : p.sitio });
+      pon('hay', `Pagado: ${p.texto}`, p.importe == null ? null : -p.importe, `pagado el ${corta(p.pagado)}`, { extra: p.de === 'banco', sitio: p.de === 'banco' ? 'banco' : p.sale ?? p.sitio });
       continue;
     }
     if (p.con !== 'aparte') (p.vence && dia(p.vence) <= pago ? restan : luego).add(p.recibo);
@@ -123,7 +123,7 @@ export function calcular(d, apuntes = []) {
     if (e.en === 'banco' && entreBancos(e.cuando)) enDuda(e.texto, e.importe, e.cuando);
     if (e.cuando <= (e.importe > 0 ? (e.en === 'caja' ? suyo(e) ?? hasta : bancoNuevo) : foto(e.en, e))) continue;
     if (e.importe == null) incompleta.push(e.texto);
-    pon('hay', e.texto, e.importe, e.estado, { extra: e.en === 'banco', sitio: e.en === 'banco' ? 'banco' : e.sitio });
+    pon('hay', e.texto, e.importe, e.estado, { extra: e.en === 'banco', sitio: e.en === 'banco' ? 'banco' : e.sale ?? e.sitio });
   }
 
   // Efectivo del recuento o de la caja que ya está en el banco (S12).
@@ -271,7 +271,8 @@ export function calcular(d, apuntes = []) {
     const q = quedaDentro(h, suyas), hechas = q.parte ? [] : q.hechas;
     if (q.mas) avisos.push(`De ${h.maquina} se ha recogido más de lo que decía su último informe. Lo que quede dentro no se cuenta hasta que haya uno nuevo`);
     // Se contó lo de esa máquina, pero la medida es de antes y todavía no ha llegado su recogida: estaría dos veces.
-    const contada = !hechas.length && !q.parte && h.cuando <= dicho(h.maquina).si;
+    const incluida = dicho(h.maquina).si, recogida = ultimaDe(h.maquina,incluida);
+    const contada = !hechas.length && !q.parte && h.cuando <= incluida && (!recogida || recogida>=h.cuando);
     if (contada) avisos.push(`${recuento.excel ? `En el ${d.conLibro ? 'libro' : 'Excel'}, lo` : 'Lo'} recogido de ${h.maquina} ya está en el recuento. Su hucha no se cuenta hasta que haya un informe más nuevo`);
     if (!hechas.length && !contada) huchas.push({ maquina: h.maquina, ...(h.junto ? { junto: true } : {}), texto: h.maquina, normal: q.importe, estado: q.importe == null ? FALTA_DECIR : `medida el ${corta(h.cuando)}, ${q.parte ? `menos lo recogido el ${corta(q.hechas.at(-1).cuando)}` : 'sin recoger'}` });
     for (const r of suyas.filter((x) => x.importe == null && x.cuando < ahora && x.cuando > h.cuando)) avisos.push(`${r.maquina}: había recogida el ${corta(r.cuando)} y falta el importe`);

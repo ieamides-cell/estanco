@@ -67,13 +67,19 @@
   <header id="cabeza" hidden><button id="volver" type="button" aria-label="Volver a Inicio">‹</button><h1 id="nombrePantalla"></h1></header>
   <section class="grande" data-p="inicio">
     <div class="mandos"><p id="cuando"><span id="titulo"></span><span id="dias"></span></p><button id="tapar" type="button"></button></div>
+    <p id="estadoLectura" role="status" class="aviso"></p>
     <p id="cifra"></p>
     <p id="cifra2"></p>
+    <div id="saldoHoy" hidden></div>
     <button id="actualizar" type="button" hidden>Actualizar</button>
     <p id="avisoActualizar" class="aviso bien" role="status"></p>
     <button id="ponerFalta" type="button" hidden>Poner lo que falta</button>
     <p id="recuperado" class="aviso bien" role="status"></p>
     <p class="nota"><span id="fecha"></span> · <span id="estado" role="status"></span></p>
+    <details id="registroChat" hidden>
+      <summary id="resumenChat"></summary>
+      <ul id="listaChat"></ul>
+    </details>
     <details id="masCifra">
       <summary>Más detalle</summary>
       <p id="sin"></p>
@@ -283,6 +289,7 @@
     </details>
   </section>
   <section class="hoja" id="mano" data-p="apuntar" hidden>
+    <button id="emergencia" type="button" class="suave">Emergencia · Contar el dinero</button>
     <details id="detalleMano">
       <summary>Poner datos a mano<small id="resumenMano" class="duda"></small></summary>
       <div class="quien">

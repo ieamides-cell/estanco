@@ -27,6 +27,24 @@ export function vivos(manuales) {
   }
   return por;
 }
+// Solo se pueden sustituir las versiones que se mostraron al abrir el pago.
+export function pagoCambiado(cambios, vista, actual) {
+  // Si el saldo se restaura o se retira, importan también las versiones
+  // de sus partes, aunque la clave de la deuda no haya cambiado.
+  for (const [clave,datos] of cambios) {
+    if (!clave.startsWith('pago|') || (datos && !datos.ultimaParte)) continue;
+    const partes = v => lista(v,'pago').filter(p=>p.datos.deuda===clave);
+    if (!datos && partes(actual).some(p=>!cambios.some(([k,x])=>k===p.clave && !x)))
+      return 'Revisa primero las partes pagadas de esta deuda';
+    if (vista) {
+      const ids = v => partes(v).flatMap(p=>v.get(p.clave).ids).sort();
+      if (!igual(ids(vista),ids(actual))) return 'El pago parcial ha cambiado. Vuelve a abrir Otros pagos';
+    }
+  }
+  if (vista && cambios.some(([k]) => !igual(vista.get(k)?.ids ?? [], actual.get(k)?.ids ?? [])))
+    return 'Este pago ha cambiado. Cierra y vuelve a abrir Otros pagos';
+  return null;
+}
 // El dato de una clave, o null si no está, se quitó o hay dos distintos.
 export const dato = (v, clave) => { const x = v.get(clave); return x?.distintos.length === 1 ? x.distintos[0].datos : null; };
 // Dos aparatos que solo no están de acuerdo en qué recibo del banco es un pago: el pago es el mismo, falta decir cuál.
@@ -107,23 +125,45 @@ export function aMano(base, manuales, hoy, v = vivos(manuales)) {
   else if (queda > 0 && queda !== fijo.importe) avisosMano.push(`En el recuento hay ${euros(queda)} de cambio que se queda y el fijado es de ${euros(fijo.importe)}. Se quita el fijado`);
 
   // `variantes`: lo que ha puesto cada aparato, sin elegir. La cuenta mira qué haría cada una con esta saca.
-  const deDonde = (p) => ({ recibo: p.clave.startsWith('pago|recibo ') ? p.clave : undefined, ...(p.clave.startsWith(DEL_EXCEL) ? { excel: p.clave.slice(DEL_EXCEL.length) } : {}) });
+  const cotejando = [...v.keys()].some(k=>k.startsWith('grupoPago|') || k.startsWith('grupoManual|'));
+  const deDonde = (p) => ({ ...(cotejando && p.datos.pagado ? {claveAgrupada:p.clave} : {}), recibo: p.clave.startsWith('pago|recibo ') ? p.clave : undefined, ...(p.clave.startsWith(DEL_EXCEL) ? { excel: p.clave.slice(DEL_EXCEL.length) } : {}) });
   // `dicho`: lo que se decide cuando un aparato lo da por pagado y otro lo completa. Va en el mismo pago: si los dos aparatos deciden distinto, se ve, y no se pierde la fecha.
   const todos = lista(v, 'pago'), yaPagado = (p) => !p.variantes && p.datos.dicho === 'pagado', pagadosYa = todos.filter(yaPagado).map((p) => ({ ...p.datos, ...deDonde(p), pagado: 'ya', ...(p.varios ? { es: undefined, noSon: undefined, distinto: undefined, sinDecir: true } : {}) }));
+  const conflictos = [];
+  const recibosAntiguos = {};
+  for (const p of lista(v,'pago')) {
+    if (p.variantes?.some(q=>!q.datos) && p.variantes.some(q=>q.datos?.dicho==='pagado'))
+      conflictos.push('Se ha quitado en un aparato y dado por pagado en otro · ' + p.datos.texto);
+    if (!/^pago\|recibo \d{4}-\d{2}-\d{2} \d+ \d+$/.test(p.clave) || v.get(p.clave).ids.length < 2) continue;
+    const altas = [...new Map(manuales.filter(m => m.clave===p.clave && m.datos && !m.antes?.length &&
+      !m.datos.es && !m.datos.dicho && v.get(p.clave).ids.includes(m.id)).map(m=>[m.id,m])).values()].sort((a,b)=>a.id.localeCompare(b.id));
+    if (altas.length < 2) continue;
+    conflictos.push('Comprobar si son varios recibos · ' + p.datos.texto);
+    recibosAntiguos[p.clave] = altas.map(m=>m.datos);
+  }
+  for (const m of lista(v,'mueve')) if (m.varios) conflictos.push('Revisar el movimiento de dinero del ' + corta(m.datos.cuando));
+  const parciales = Map.groupBy(todos.filter(p=>p.datos.deuda),p=>p.datos.deuda);
+  for (const [clave, partes] of parciales) {
+    const deuda=dato(v,clave);
+    const totales=new Set(partes.map(p=>p.datos.principalDeuda).filter(Number.isSafeInteger));
+    if (Number.isSafeInteger(deuda?.principalDeuda)) totales.add(deuda.principalDeuda);
+    const pagado=partes.reduce((s,p)=>s+p.datos.importe,0);
+    if (!deuda || partes.some(p=>p.varios) || totales.size>1 || (totales.size && !totales.has(deuda.importe+pagado)))
+      conflictos.push('Revisar el pago parcial de ' + (deuda?.texto || partes[0].datos.texto));
+  }
+  for (const p of todos) {
+    const id = p.datos.ultimaParte;
+    if (!id) continue;
+    const parte = dato(v,id);
+    if (p.varios || !parte || parte.deuda !== p.clave || parte.resto !== p.datos.importe) {
+      conflictos.push('Revisar el pago parcial de ' + p.datos.texto);
+    }
+  }
   const pagos = todos.filter((p) => !yaPagado(p)).map((p) => ({ ...p.datos, ...deDonde(p), ...(p.variantes ? { variantes: p.variantes.map((q) => (q.datos && q.datos.dicho !== 'pagado' ? { ...sinCual(q.datos), ...deDonde(p) } : null)) } : {}), ...(p.varios ? { es: undefined, noSon: undefined, distinto: undefined } : {}), ...(p.cual ? { sinDecir: true } : p.varios ? { importe: null } : {}) }));
   const vistos = new Map();
   for (const p of pagos.filter((x) => x.importe != null && !x.pagado)) { const k = `${p.importe}|${p.vence}`; if (vistos.has(k)) avisosMano.push(`${vistos.get(k)} y ${p.texto} tienen el mismo importe y la misma fecha. Si son el mismo pago, quita uno`); vistos.set(k, p.texto); }
 
-  const entradas = [], movidos = [], recogidasMano = [];
-  for (const { datos: m, varios } of lista(v, 'mueve')) {
-    if (varios) continue;
-    const pon = (en, texto, importe, mas = {}) => entradas.push({ ...mas, cuando: m.cuando, texto, importe, en, estado: `apuntado a mano, ${corta(m.cuando)}`, sitio: m.sitio || undefined });
-    if (m.que === 'aCasa' || m.que === 'aEstanco') movidos.push({ que: m.que, cuando: m.cuando, importe: m.importe }); // cambia de sitio: no hay ni más ni menos
-    if (m.que === 'recojo') recogidasMano.push({ maquina: m.maquina, cuando: m.cuando, importe: m.importe, aMano: true, junta: m.junta || undefined, queda: m.queda === 'si', sitio: m.sitio || undefined });
-    if (m.que === 'entra') pon(m.en, m.texto, m.importe);
-    if (m.que === 'alBanco') { pon('caja', 'Efectivo llevado al banco', -m.importe); pon('banco', 'Efectivo ingresado en el banco', m.importe, { deCaja: true }); }
-    if (m.que === 'delBanco') { pon('banco', 'Sacado del banco', -m.importe); pon('caja', 'Efectivo sacado del banco', m.importe); }
-  }
+  const { entradas, movidos, recogidasMano } = movimientosDe(lista(v, 'mueve').filter(p=>!p.varios).map(p=>p.datos));
 
   // Lo previsto para un día deja de estarlo cuando se apunta que ya se ha recogido.
   const recogidas = lista(v, 'recoge').filter((r) => !r.varios).map((r) => ({ maquina: r.clave.split('|')[1], cuando: `${r.datos.dia}T23:59`, importe: null })).filter((p) => !recogidasMano.some((r) => (r.junta || r.maquina === p.maquina) && dia(r.cuando) === dia(p.cuando)));
@@ -133,5 +173,18 @@ export function aMano(base, manuales, hoy, v = vivos(manuales)) {
   const vistosV = lista(v, 'visto'), claros = vistosV.filter((x) => !x.varios || mismoVisto(v.get(x.clave))), dadosPorPagados = Object.fromEntries(claros.map((x) => [x.clave, x.datos.iguales]));
   // `dichosPagados`: todos, aunque la lista haya cambiado. `dadosExactos`: los dichos desde la 57, que guarda el nombre tal cual. Los de antes pueden ser de otro de nombre casi igual.
   const dichosPagados = vistosV.map((x) => x.clave), dadosExactos = claros.filter((x) => v.get(x.clave).distintos.some((m) => m.datos.exacto)).map((x) => x.clave);
-  return { ...base, avisosMano, dadosPorPagados, ...(pagadosYa.length ? { pagadosYa } : {}), ...(dichosPagados.length ? { dichosPagados, dadosExactos } : {}), saca, pagada, recuento: contado, recuentoDudoso: duda ? mismos[0].cuando : undefined, cambio, pagos, entradas, movidos, recogidas: [...recogidas, ...recogidasMano], prevision, clases };
+  return { ...base, ...(conflictos.length ? { dudas:[...(base.dudas??[]), ...new Set(conflictos)], recibosAntiguos } : {}), avisosMano, dadosPorPagados, ...(pagadosYa.length ? { pagadosYa } : {}), ...(dichosPagados.length ? { dichosPagados, dadosExactos } : {}), saca, pagada, recuento: contado, recuentoDudoso: duda ? mismos[0].cuando : undefined, cambio, pagos, entradas, movidos, recogidas: [...recogidas, ...recogidasMano], prevision, clases };
+}
+
+export function movimientosDe(movimientos, origen='apuntado a mano') {
+  const entradas = [], movidos = [], recogidasMano = [];
+  for (const m of movimientos) {
+    const pon = (en, texto, importe, mas = {}) => entradas.push({ ...mas, ...(origen==='en el libro' ? { trasladoLibro:true } : {}), cuando: m.cuando, texto, importe, en, estado: `${origen}, ${corta(m.cuando)}`, sitio: m.sitio || undefined });
+    if (m.que === 'aCasa' || m.que === 'aEstanco') movidos.push({ que: m.que, cuando: m.cuando, importe: m.importe }); // cambia de sitio: no hay ni más ni menos
+    if (m.que === 'recojo') recogidasMano.push({ maquina: m.maquina, cuando: m.cuando, importe: m.importe, aMano: true, junta: m.junta || undefined, queda: m.queda === 'si', sitio: m.sitio || undefined });
+    if (m.que === 'entra') pon(m.en, m.texto, m.importe);
+    if (m.que === 'alBanco') { pon('caja', 'Efectivo llevado al banco', -m.importe); pon('banco', 'Efectivo ingresado en el banco', m.importe, { deCaja: true }); }
+    if (m.que === 'delBanco') { pon('banco', 'Sacado del banco', -m.importe); pon('caja', 'Efectivo sacado del banco', m.importe); }
+  }
+  return { entradas, movidos, recogidasMano };
 }

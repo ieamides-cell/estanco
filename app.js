@@ -3,7 +3,7 @@ import { atenderCompartido, borrarCompartido, olvidarCompartido } from './compar
 import { loDeMedias, traerMedias, prepararMedias } from './medias.js';
 import { aCentimos, euros, corta, larga, dia, sumarDias, diasEntre } from './dinero.js';
 import { calcular, juntar, loQueFalta } from './saca.js';
-import { vivos, aMano, dato, previsto, festivo, abiertoAntes } from './mano.js';
+import { pagoCambiado, vivos, aMano, dato, previsto, festivo, abiertoAntes } from './mano.js';
 import { el, pintarMano, abrirLoQueFalta, abrirFila, olvidarMano, contador } from './apuntar.js';
 import { pintarMirar, olvidarMirar, diceDiferencia, diceRacha } from './mirar.js';
 import { diferencias } from './camino.js';
@@ -11,11 +11,11 @@ import { pintarHoy, irAlPedido, ir } from './portada.js';
 import { alInicio, pintarAccesos, traer } from './pantallas.js';
 import { pintarMargen } from './margen.js';
 import { pintarPlan } from './plan.js';
-import { conFiestas } from './calendario.js';
+import { conFiestas, calendariosVigentes } from './calendario.js';
 import { pintarDonde, olvidarDonde } from './donde.js';
 import { pintarMotor, olvidarMotor } from './motor.js';
 import { recienPagada } from './corte.js';
-import { conBases } from './arqueo.js';
+import { conBases, porSitios } from './arqueo.js';
 import './guia.js';
 import { pintarUltimo, olvidarUltimo } from './ultimo.js';
 import { pintarGemelos } from './gemelos.js';
@@ -26,11 +26,11 @@ import { pintarMaquinas, olvidarMaquinas } from './maquinas.js';
 import { pintarGastos, olvidarGastos } from './gastos.js';
 import { prepararQuien, pintarQuien, ponQuien, pedirQuien, quienHecho, olvidarQuien } from './quien.js';
 import { personas } from './personas.js';
-import { PROGRAMA, pintarVersion, repintarVersion, vigilarVersion, ponerNueva } from './version.js';
+import { PROGRAMA, pintarVersion, repintarVersion, vigilarVersion, ponerNueva, aMedias } from './version.js';
 import { pintarAgenda, olvidarAgenda, prepararAgenda, mirarSuper } from './agenda.js';
 import { leerArchivos, faltan, aLocal } from './archivos.js';
 import { juntarTodo, actualDe, conNuevos, repartirAvisos } from './actuales.js';
-import { mirarCarpeta, pintarCarpeta, prepararCarpeta, olvidarCarpeta, diceActualizar, estadoCarpeta, hayCarpeta, faltaPermiso, loLeido } from './carpeta.js';
+import { rescateSinRevisar, mirarCarpeta, pintarCarpeta, prepararCarpeta, olvidarCarpeta, diceActualizar, estadoCarpeta, hayCarpeta, faltaPermiso, loLeido } from './carpeta.js';
 import * as almacen from './almacen.js';
 import * as puerta from './puerta.js';
 import { viajar } from './viaje.js';
@@ -196,9 +196,33 @@ function fila(l, abierta) {
   s.append(...cuerpo); d.append(s, ...l.partes.map((p) => fila(p))); return d;
 }
 
+// El chat y la portada usan la misma distribución del dinero. Si alguna
+// cantidad falta, no se presenta la suma de las conocidas como un total.
+function resumenDeHoy(d, r) {
+  const panel = $('saldoHoy');
+  panel.replaceChildren();
+  const foto = deVerdad() ? porSitios(d,r) : null;
+  panel.hidden = !foto;
+  if (!foto) return;
+  const fila = (nombre, importe, clase) => {
+    const linea = el('div', clase);
+    linea.append(el('span','',nombre),el('strong','',importe == null ? 'Por comprobar' : euros(importe)));
+    panel.append(linea);
+  };
+  const motivo = r.incompleta?.find(t=>t.startsWith('El corte cero')) || d.dudas?.[0];
+  if (motivo) {
+    fila('Disponible',null,'totalHoy');
+    panel.append(el('div','lugarHoy',motivo));
+    return;
+  }
+  fila('Disponible',foto.total,'totalHoy');
+  for (const s of foto.sitios) fila(s.texto,s.importe,'lugarHoy');
+}
 async function pintar(estado) {
   if (!maestra) return;
-  const d = datos();
+  let d = datos();
+  if (d && deVerdad() && rescateSinRevisar())
+    d = { ...d, dudas:['La recuperación está pendiente de revisión', ...(d.dudas ?? [])] };
   const cuando = await almacen.leerAjuste('alDia');
   aviso('estado', estado ?? (!puerta.hayAlmacen ? 'Guardado solo en este aparato' : cuando ? `Al día a las ${new Date(cuando).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}` : 'Sin poner al día todavía'));
   ponerBoton();
@@ -209,13 +233,15 @@ async function pintar(estado) {
   if (!d) { // Aparato recién conectado: sin datos no se enseña ninguna cifra
     pintarMirar(null); pintarMargen(null); pintarPlan(null); pintarHoy(null); pintarDonde(null); pintarMotor(null); pintarUltimo(null); pintarDesde(null); pintarGemelos(null); pintarDeja(null); pintarMaquinas(null); pintarGastos(null); pintarLibro(null);
     for (const i of ['titulo', 'dias', 'sin', 'fecha']) $(i).textContent = ''; for (const i of ['lineas', 'segun', 'avisos']) $(i).replaceChildren(); $('avisos').hidden = true;
+    $('saldoHoy').replaceChildren(); $('saldoHoy').hidden = true;
     $('cifra').textContent = 'Aún no han llegado los datos'; $('cifra2').textContent = puerta.hayAlmacen ? 'Saldrán cuando este aparato se ponga al día con los demás' : 'Este aparato no está conectado con los demás'; pintarAccesos(); return;
   }
   const r = calcular(d, apuntes());
-  const ya = deVerdad() ? recienPagada(d, sabido()) : null; // recién pagada: empieza la cuenta de la siguiente
+  const ya = deVerdad() && !rescateSinRevisar() ? recienPagada(d, sabido()) : null; // recién pagada: empieza la cuenta de la siguiente
   $('titulo').textContent = d.saca ? `Saca del ${larga(d.saca.pago)}` : ya ? `Saca ${ya.saca ? `del ${larga(ya.saca)}` : 'de hoy'}` : 'Próxima saca: sin apuntar';
   const dice = (n) => (n >= 0 ? 'FALTAN ' : 'SOBRAN ') + euros(Math.abs(n));
   const falta = r.incompleta.length > 0;
+  resumenDeHoy(d,r);
   $('cifra').textContent = ya ? 'PAGADA' : falta ? 'Cuenta incompleta' : dice(r.normal);
   // El texto es el mismo; así «faltan» sale en pequeño y la cifra en grande.
   const enDos = (id, texto) => { const k = texto.indexOf(' '); $(id).replaceChildren(el('span', '', texto.slice(0, k)), texto.slice(k)); };
@@ -252,7 +278,7 @@ async function pintar(estado) {
   pintarMargen({ d, r, apuntes: apuntes(), preve }, () => ir('ensayo')); pintarPlan({ d, r, apuntes: apuntes(), preve });
   pintarMirar({ d, r, apuntes: apuntes(), preve, lecturas: deVerdad() ? lecturas() : [], ajustes: d.ajustes, hoy: dia(d.ahora) });
   $('ponerFalta').hidden = !(falta && deVerdad()) || deEsta?.length === 0;
-  if (deVerdad()) pintarMano({ v: sabido(), d, r, lecturas: lecturas(), hoy: dia(d.ahora), ahora: d.ahora, reloj: () => aLocal(new Date()), guardar: guardarMano, nuevoId, apartar });
+  if (deVerdad()) pintarMano({ v: sabido(), manuales: manuales(), d, r, lecturas: lecturas(), hoy: dia(d.ahora), ahora: d.ahora, reloj: () => aLocal(new Date()), guardar: guardarMano, nuevoId, apartar });
   ponerTurnos(d); ponerFaltan();
   const cal = { hoy: dia(d.ahora), v: deVerdad() ? sabido() : new Map(), cerrados: d.ajustes.cerrado, lecturas: deVerdad() ? lecturas() : [] };
   const motor = pintarMotor(deVerdad() ? { base: aMano(base(), manuales(), cal.hoy, cal.v), lecturas: cal.lecturas, v: cal.v, ahora: d.ahora, hoy: cal.hoy, apuntes: apuntes(), r } : null);
@@ -280,9 +306,11 @@ function pintarCambiada() {
 // Con el reloj por detrás del día en que se empezó, lo apuntado no contaría y nadie se enteraría.
 const relojMal = () => (deVerdad() && new Date().toISOString() < base().empezado ? 'La fecha o la hora de este aparato va atrasada. Ponla en automático y guarda otra vez' : null);
 // Lo puesto a mano: cada cambio dice a cuáles sustituye. Lo anterior se conserva.
-async function guardarMano(cambios, quien) {
+async function guardarMano(cambios, quien, vista) {
   const malo = relojMal(); if (malo) return malo;
   const v = vivos(manuales()), creado = new Date().toISOString();
+  const cambiado = pagoCambiado(cambios, vista, v);
+  if (cambiado) return cambiado;
   for (const [clave, datos] of cambios) {
     const x = v.get(clave);
     if (x ? x.distintos.length === 1 && JSON.stringify(x.distintos[0].datos) === JSON.stringify(datos) : datos === null) continue;
@@ -294,7 +322,11 @@ async function guardarMano(cambios, quien) {
 // Los Excel buenos: si en la carpeta hay unos nuevos, se leen solos y sus cifras van a los demás aparatos con lo de este.
 // Una lectura que sustituye a las suyas de antes: el calendario y el horario del súper.
 async function soloUna(l) {
-  if (!mia || !deVerdad()) return; mia.lecturas = [...(mia.lecturas ?? []).filter((x) => x.tipo !== l.tipo), l]; await guardarMia(); await pintar(); ponerAlDia();
+  if (!mia || !deVerdad()) return;
+  const lecturas = mia.lecturas ?? [];
+  const guardar = l.tipo==='calendario' ? [...new Set(calendariosVigentes([...lecturas,l]).map(x=>x.l))] : [l];
+  mia.lecturas = [...lecturas.filter(x=>x.tipo!==l.tipo),...guardar];
+  await guardarMia(); await pintar(); ponerAlDia();
 }
 const guardarSuper = (x) => soloUna({ clave: 'super', tipo: 'super', id: nuevoId(), cuando: `${x.desde}T00:00`, leido: new Date().toISOString(), datos: x });
 // Una vuelta cada vez, hasta guardar lo leído: así la siguiente ya lo tiene y no lo abre de nuevo. Lo de los demás aparatos va fuera de la fila.
@@ -302,6 +334,7 @@ let vueltas = Promise.resolve();
 async function leerExcel(pidiendo = false) { const p = vueltas.then(() => unaVuelta(pidiendo)); vueltas = p.catch(() => {}); if (await p) await ponerAlDia(); }
 async function unaVuelta(pidiendo) {
   if (!maestra || !deVerdad()) return;
+  const antes = rescateSinRevisar();
   const m = maestra, { libros = [], calendario: c, dia: xs = [] } = await mirarCarpeta(pidiendo, lecturas(), base().ajustes.turnos) ?? {}; if (maestra !== m || !mia) return;
   if (c) await soloUna(c); if (maestra !== m || !mia) return;
   // Los archivos descargados de cada día. Otro aparato puede haberlos traído mientras.
@@ -311,7 +344,8 @@ async function unaVuelta(pidiendo) {
   const otros = libros.filter((l) => !lecturas().some((x) => x.id === l.id));
   for (const l of otros) mia.lecturas = conNuevos(mia.lecturas ?? [], l);
   if (otros.length) { await guardarMia(); await pintar(); return true; }
-  pintarCarpeta(actualDe(lecturas()), datos()?.excel); ponerBoton();
+  if (antes !== rescateSinRevisar()) await pintar();
+  else { pintarCarpeta(actualDe(lecturas()), datos()?.excel); ponerBoton(); }
 }
 
 const TOCA = 'Toca «Actualizar» para ver si hay números nuevos.';
@@ -430,7 +464,7 @@ function bloquear() {
   apartar(); olvidarCompartido();
   soltar?.(); soltar = null; puerta.cerrar(); olvidarConexion(); $('conectarAbrir').hidden = true; olvidarAparatos(); olvidarRespaldo(); olvidarTickets(); olvidarCarpeta(); aviso('recuperado', '', true); $('formCambiada').hidden = true; $('formCambiada').reset(); aviso('avisoCambiada'); familia = null; cambios = []; viejas = [];
   cierre = null; maestra = null; mia = null; otras = new Map(); olvidarMano(); olvidarMirar(); pintarMargen(null); pintarPlan(null); pintarHoy(null); olvidarAgenda(); olvidarDonde(); olvidarMotor(); olvidarUltimo(); olvidarDesde(); olvidarDeja(); olvidarMaquinas(); olvidarGastos(); olvidarLibro(); pintarGemelos(null); pintarVersion(null); olvidarQuien(); contar.vaciar(); $('cajaMotivo').replaceChildren(); $('cajaMotivo').hidden = true;
-  for (const i of ['lineas', 'segun', 'leidos', 'faltanCuenta', 'faltanResto', 'faltanTitulo']) $(i).replaceChildren();
+  for (const i of ['saldoHoy', 'lineas', 'segun', 'leidos', 'faltanCuenta', 'faltanResto', 'faltanTitulo']) $(i).replaceChildren();
   for (const d of document.querySelectorAll('#principal details')) d.open = false;
   $('vistos').hidden = true;
   for (const i of ['titulo', 'dias', 'cifra', 'cifra2', 'sin', 'fecha', 'avisos', 'avisosExcel', 'avisoActualizar', 'turno', 'cuantos', 'estado', 'avisoApunte', 'avisoEntrada']) aviso(i);
@@ -626,11 +660,31 @@ $('ponerFalta').addEventListener('click', () => {
   if (abrirLoQueFalta()) return;
   $('entrada').querySelector('details').open = $('faltan').open = true; traer($('entrada'));
 });
+$('emergencia').addEventListener('click', () => {
+  const panel = abrirFila('recuento');
+  if (!panel) return;
+  const mostrar = () => {
+    if (!panel.querySelector('form')) [...panel.querySelectorAll('button')].find((b) => b.textContent === 'Hacer un arqueo')?.click();
+    traer($('quienMano').value ? panel : $('detalleMano'));
+  };
+  if (panel.querySelector('.cuerpo').childElementCount) mostrar();
+  else panel.addEventListener('toggle', mostrar, { once: true });
+});
 $('actualizar').addEventListener('click', actualizarTodo);
 prepararCarpeta(leerExcel); prepararAgenda(guardarSuper); prepararQuien();
 prepararMedias((tipo) => traer(abrirFila(tipo)), apartar);
 $('cerrar').addEventListener('click', bloquear);
 addEventListener('online', ponerAlDia);
+// Vuelve al ordenador tras una entrega del chat. No pedir permisos ni interrumpir una edición.
+let mirando = false;
+async function refrescarCarpeta() {
+  if (mirando || aMedias() || !maestra || !deVerdad() || document.hidden || !hayCarpeta() || faltaPermiso()
+      || document.activeElement?.matches('input, select, textarea') || document.querySelector('#principal form.dentro:focus-within')) return;
+  mirando = true;
+  try { await leerExcel(); } finally { mirando = false; }
+}
+addEventListener('focus', refrescarCarpeta);
+setInterval(refrescarCarpeta, 30000);
 // Con la pantalla a la vista horas y horas, «hoy» y las horas se quedan viejos: se repinta cada diez minutos y al cambiar de día, si nadie está escribiendo.
 let pintada = '', turnosDe = '';
 setInterval(() => {

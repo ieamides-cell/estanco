@@ -65,13 +65,17 @@ function recargas(ls, { llego, pago, hoy, abre }) {
   return { importe: facturado + suma(vistos.map((f) => de.get(f))) + Math.round((media ?? 0) * resto.length), facturado, estado: `estimada${trozos.length ? `: ${trozos.join(' y ')}` : ''}` };
 }
 // `pagadas`: los días de las sacas ya pagadas que se saben. Devuelve la primera sin pagar, o null si no hay facturas de ella.
-export function sacaDeFacturas(ls, { pagadas = [], hoy, v, cerrados = [] }) {
+export function sacaDeFacturas(ls, { pagadas = [], hoy, v, cerrados = [], revisar }) {
   const fs = facturas(ls), ya = [...new Set(pagadas.filter(Boolean).map(dia))].sort(), P = ya.at(-1), abre = (f) => !cerrados.includes(semana(f)) && semana(f) !== 0 && !festivo(f, v), sacas = [];
   // Vencimientos con tres días o menos entre ellos son la misma saca. Entre dos sacas hay más de una semana.
   for (const f of fs.filter((x) => x.que === 'mercancia').sort((a, b) => a.vence.localeCompare(b.vence))) { const s = sacas.at(-1); if (s && diasEntre(s.pago, f.vence) <= 3) s.fs.push(f); else sacas.push({ pago: f.vence, fs: [f] }); }
   for (const s of sacas) { s.hasta = s.fs.at(-1).vence; s.llego = s.fs.map((f) => f.emision).sort()[0]; s.total = suma(s.fs.map((f) => f.importe)); }
   // La saca se paga el día en que llega la siguiente (S26): si ya hay facturas de la siguiente y ha pasado el día, está pagada aunque nadie lo haya apuntado.
   const quedan = sacas.filter((s) => (P ? s.pago > P : s.pago >= hoy) && !ya.some((p) => cerca(p, s.pago, 3) || cerca(p, s.hasta, 3))), llegoOtra = (s) => s.pago < hoy && sacas.some((q) => q.pago > s.pago && q.llego >= sumarDias(s.pago, -3));
+  if (!P && revisar) {
+    const ultima = sacas.filter(x=>x.hasta<hoy && !llegoOtra(x)).at(-1);
+    if (ultima) revisar(ultima.pago);
+  }
   const s = quedan.find((x) => !llegoOtra(x)); if (!s) return null;
   const supuesta = P ? quedan.filter(llegoOtra).at(-1)?.pago ?? null : null, n = s.fs.length, r = recargas(ls, { llego: s.llego, pago: s.pago, hoy, abre }), otros = fs.filter((f) => f.que === 'otros' && f.importe && f.emision >= s.llego && f.emision < s.pago), total = suma(otros.map((f) => f.importe));
   // Lo que puede faltar: una factura que no se ha sabido leer, o un pedido que se queda en mucho menos que los demás.
@@ -81,6 +85,16 @@ export function sacaDeFacturas(ls, { pagadas = [], hoy, v, cerrados = [] }) {
   return { pago: s.pago, facturas: true, oficial: null, ...(supuesta ? { supuesta } : {}), falta, sinLeer, facturado: r.facturado, lineas: [{ texto: 'Pedido a Logista', importe: s.total, estado: `${n === 1 ? 'una factura' : `${n} facturas`} de Logista${s.hasta === s.pago ? '' : `, que vencen del ${corta(s.pago)} al ${corta(s.hasta)}`}` },
     { texto: 'Recargas cobradas para Logista', importe: r.importe, estado: r.estado },
     ...(otros.length ? [{ texto: total < 0 ? 'Abonos de Logista' : 'Otros cargos de Logista', importe: total, estado: otros.length === 1 ? 'una factura' : `${otros.length} facturas` }] : [])] };
+}
+
+// Si faltan los pagos anteriores, no decidir si lo vencido sigue sin pagar.
+export function revisarFacturas(saca, ls, opciones) {
+  let vencida;
+  const f=sacaDeFacturas(ls,{...opciones,revisar:dia=>{vencida=dia;}});
+  const r=conFacturas(saca,f,opciones.hoy);
+  if (vencida && (!r.saca || !cerca(r.saca.pago,vencida,3)))
+    r.avisos.push(`Hay una saca del ${corta(vencida)} sin pago anotado. Comprueba si ya se pagó. No la he descontado`);
+  return r;
 }
 
 // Junta la saca apuntada (a mano, en los Excel o en el libro) con la de las facturas. Lo apuntado manda, menos lo que se puso a ojo o antes de tener la factura.

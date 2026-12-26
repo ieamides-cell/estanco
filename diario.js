@@ -8,24 +8,82 @@ const CARPETA = 'DIARIO', INDICE = 'INDICE.csv';
 const LEE = new Set(['cierre', 'diario', 'strator', 'huchas', 'recogidas', 'ventas_maquinas', 'perdidas_maquinas', 'banco', 'recibos_pendientes', 'ventas_producto', 'existencias', 'pedido', 'factura_logista', 'existencias_maquina']);
 const no = (e) => { if (e.name === 'NotFoundError') return null; throw e; };
 
+// En el navegador se puede recorrer la carpeta. La consulta de cuenta.py
+// sirve archivos sueltos y comprueba la lista en el ordenador antes y después.
+export function repetido(filas, ih = 0, ig = 1) {
+  const huellas = new Set(), rutas = new Set();
+  for (const f of filas) {
+    const id = f[ih].toLowerCase(), ruta = f[ig].toLowerCase();
+    if (huellas.has(id) || rutas.has(ruta)) return true;
+    huellas.add(id);
+    rutas.add(ruta);
+  }
+  return false;
+}
+
+export async function sinAnotar(c, rutas) {
+  if (!c?.entries) return '';
+  const anotadas = new Set(rutas.map(r => r.toLowerCase()));
+  for await (const [mes, dir] of c.entries()) {
+    if (dir.kind !== 'directory' || !/^[0-9]{4}-(0[1-9]|1[0-2])$/.test(mes)) continue;
+    for await (const [nombre, f] of dir.entries()) {
+      if (f.kind !== 'file' || nombre.startsWith('~$') || !/\.(xlsx|pdf|csv)$/i.test(nombre)) continue;
+      const ruta = mes + '/' + nombre;
+      if (!anotadas.has(ruta.toLowerCase())) return ruta;
+    }
+  }
+  return '';
+}
+
 // `vistos`: los que ya se abrieron y no traían nada, para no abrirlos otra vez. Devuelve null si no hay carpeta DIARIO.
-export async function leerDiario(carpeta, lecturas, turnos, vistos = []) {
-  const c = await carpeta.getDirectoryHandle(CARPETA).catch(no), h = await c?.getFileHandle(INDICE).catch(no); if (!h) return null;
+export async function leerDiario(carpeta, lecturas, turnos, vistos = [], pendientes = []) {
+  const c = await carpeta.getDirectoryHandle(CARPETA).catch(no), h = await c?.getFileHandle(INDICE).catch(no);
+  const incompleto = ruta => ({ nuevas:[], res:[], vistos, malos:pendientes, faltan:[],
+    fallo:'Falta «' + ruta + '» en el índice. La cuenta queda sin comprobar.' });
+  if (!h) {
+    const ruta = await sinAnotar(c, []);
+    return ruta ? incompleto(ruta) : null;
+  }
   const [cab = [], ...filas] = csv(new Uint8Array(await (await h.getFile()).arrayBuffer())), [ih, ig, inombre, ic, ib] = ['Huella', 'Guardado', 'Nombre', 'Clase', 'Bajado'].map((t) => cab.indexOf(t));
   if ([ih, ig, inombre, ic, ib].includes(-1)) return { nuevas: [], res: [], vistos, malos: [], faltan: [], fallo: 'No entiendo el índice de los archivos de cada día' };
-  const tengo = new Set([...lecturas.map((l) => l.id.replace(/[+#]+$/, '')), ...vistos]), meses = new Map(), abiertos = [], faltan = [], de = new Map();
+  // Parar antes de marcar ninguna huella como leída si la última línea se cortó.
+  const necesarios = [ih,ig,inombre,ic,ib,cab.indexOf('Anotado')].filter(i=>i>=0);
+  if (filas.some(f=>necesarios.some(i=>!f[i]) || !f[ig].includes('/'))) {
+    return { nuevas:[],res:[],vistos,malos:pendientes,faltan:[],fallo:'El índice de los archivos del día está incompleto' };
+  }
+  if (repetido(filas,ih,ig)) {
+    return { nuevas:[],res:[],vistos,malos:pendientes,faltan:[],fallo:'Hay una entrada repetida en el índice del día' };
+  }
+  const falta = await sinAnotar(c, filas.map(f => f[ig]));
+  if (falta) return incompleto(falta);
+  // Antes también se marcaban como vistos los cierres ilegibles. Revisar esas
+  // marcas una vez y distinguir en adelante los cierres comprobados sin datos.
+  const cierres = new Set(filas.filter(f => f[ic] === 'cierre').map(f => f[ih].slice(0, 32)));
+  const esperados = new Map();
+  const revisados = vistos.filter(id => !cierres.has(id));
+  const tengo = new Set([...lecturas.map((l) => l.id.replace(/[+#]+$/, '')), ...revisados.map(id => id.replace(/^cierre:/, ''))]), meses = new Map(), abiertos = [], faltan = [], de = new Map();
+  const sinResolver = new Set(pendientes), siguenMal = [];
   for (const f of filas) {
     const id = f[ih].slice(0, 32); if (!LEE.has(f[ic]) || tengo.has(id)) continue; tengo.add(id);
+    if (sinResolver.has(id) && !cierres.has(id)) { siguenMal.push(id); continue; }
     const [mes, nombre] = f[ig].split('/'); if (!meses.has(mes)) meses.set(mes, await c.getDirectoryHandle(mes).catch(no));
     const a = await (await meses.get(mes)?.getFileHandle(nombre).catch(no))?.getFile(); if (!a) { faltan.push(f[inombre]); continue; }
     // La hora buena es la de cuando se bajó: al copiar la carpeta a otro disco, la del archivo puede cambiar.
     const x = new File([a], f[inombre], { lastModified: new Date(f[ib]).getTime() || a.lastModified }); de.set(x, id); abiertos.push(x);
+    if (cierres.has(id)) esperados.set(x,f[ih].toLowerCase());
   }
-  const { res, nuevas } = abiertos.length ? await leerArchivos(abiertos, lecturas, turnos) : { res: [], nuevas: [] }, dan = new Set(nuevas.map((l) => l.id.replace(/[+#]+$/, '')));
+  const { res, nuevas } = abiertos.length ? await leerArchivos(abiertos, lecturas, turnos, esperados) : { res: [], nuevas: [] }, dan = new Set(nuevas.map((l) => l.id.replace(/[+#]+$/, '')));
+  for (const [i, r] of res.entries()) {
+    if (r.estado === 'desconocido' && cierres.has(de.get(abiertos[i]))) {
+      r.estado = 'error';
+      r.texto = 'No se ha podido leer el cierre de caja. Se volverá a intentar al actualizar';
+    }
+  }
   // De lo que hay en cada máquina vale solo la última foto: las demás se dan por vistas, para que lo guardado no engorde cada día.
   const fotos = new Set(abiertos.filter((x, i) => /^Lo que hay en /.test(res[i].texto)).map((x) => de.get(x))), v = vigentes([...lecturas, ...nuevas]), quedan = nuevas.filter((l) => l.tipo !== 'existencias' || v.get(l.clave).id === l.id);
-  // Los que dan error van aparte: se dicen una vez, al tocar «Actualizar», y después se dan por vistos.
+  // Las huellas con error siguen pendientes mientras estén en el índice.
   const ids = (bien) => abiertos.filter((x, i) => bien(res[i].estado) && (!dan.has(de.get(x)) || fotos.has(de.get(x)))).map((x) => de.get(x));
-  return { nuevas: quedan, res, faltan, vistos: [...vistos, ...ids((e) => e !== 'error')], malos: ids((e) => e === 'error'), fallo: '' };
+  const vistosAhora = ids(e => e !== 'error').map(id => cierres.has(id) ? 'cierre:' + id : id);
+  return { nuevas: quedan, res, faltan, vistos: [...revisados, ...vistosAhora], malos: [...siguenMal, ...ids((e) => e === 'error')], fallo: '' };
 }
 export const leidosDe = (res) => res.filter((r) => ['nuevo', 'cambia'].includes(r.estado) || r.estado === 'aparte').length;

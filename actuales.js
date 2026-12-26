@@ -3,14 +3,14 @@
 import { euros, dia, sumarDias, diasEntre, corta, aCentimos } from './dinero.js';
 import { csv, excel, plano } from './leer.js';
 import { componer, vigentes } from './archivos.js';
-import { lista, dato, prever, comoSaca, pagadas, festivo, diasPagados, preverMano } from './mano.js';
-import { sacaDeFacturas, conFacturas, conRecibos, conCobrados } from './logista.js';
+import { DEL_EXCEL, lista, movimientosDe, dato, prever, comoSaca, pagadas, festivo, diasPagados, preverMano } from './mano.js';
+import { revisarFacturas, conRecibos, conCobrados } from './logista.js';
 import { conCorte } from './corte.js';
 
 export const LISTA = 'ACTUALES.csv', HOJA = 'APLICACION', LIBRO = 'LIBRO_2027.csv';
 const LIBROS = { 'TESORERIA_ACTUAL.xlsx': 'Tesorería', 'MOTOR_ACTUAL.xlsx': 'Motor' }, CUANTOS = 5;
 const COLUMNAS = { clave: 'clave', concepto: 'concepto', fecha: 'fecha', hora: 'hora', importe: 'importe', sabe: 'como se sabe', con: 'con que se paga', codigo: 'codigo', donde: 'donde', caso: 'caso', estado: 'estado', incluye: 'que incluye' };
-const CLAVES = ['corte', 'recuento', 'cambio', 'saca', 'pago', 'prestamo', 'prevision', 'ingreso', 'caja', 'gasto', 'casa'], ESTADOS = ['', 'pendiente', 'pagado', 'cobrado', 'por confirmar'];
+const CLAVES = ['movimiento', 'corte', 'recuento', 'cambio', 'saca', 'pago', 'prestamo', 'prevision', 'ingreso', 'caja', 'gasto', 'casa'], ESTADOS = ['', 'pendiente', 'pagado', 'cobrado', 'por confirmar'];
 const hex = async (b) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', b))].map((x) => x.toString(16).padStart(2, '0')).join('');
 const dos = (n) => String(n).padStart(2, '0');
 
@@ -87,7 +87,15 @@ export async function leerLibro(dame, vistos = []) {
   const vale = tabla.map((f, n) => (!n ? f : (f[iC] && ultima.get(plano(f[iC])) !== n) || plano(f[iE]) === 'anulado' ? [] : f.map((x, i) => { const c = i === iI ? aCentimos(x) : null; return c === null ? x : (c / 100).toFixed(2); })));
   const { filas, avisos, fallo } = filasDe(vale, NOMBRE, 'línea #'); if (fallo) return { fallo: 'En el libro de 2027 falta alguna columna', libro: true };
   const de = tabla.slice(1).map((f) => { const m = (f[iA] ?? '').match(/^(\d\d)\/(\d\d)\/(\d{4}) (\d\d:\d\d)/); return m ? `${m[3]}-${m[2]}-${m[1]}T${m[4]}` : ''; }).sort().at(-1) || `${new Date().getFullYear()}-01-01T00:00`;
-  return { lectura: { clave: 'libro', tipo: 'actuales', id, cuando: de, leido: new Date().toISOString(), datos: { actual: dia(de), filas, avisos, libro: true } } };
+  // Mostrar las operaciones del chat sin llevar al navegador el campo libre de procedencia.
+  const [autor, concepto, donde, tipo, fecha, hora] = ['quien', 'concepto', 'donde', 'clave', 'fecha', 'hora'].map((k) => cabezas(cab, k));
+  const registro = tabla.slice(1).reverse().filter((f) => ['chat', 'arquitecto'].includes(plano(f[autor] ?? ''))).slice(0, 20)
+    .map((f) => ({
+      fecha: f[iA], concepto: f[concepto] || f[tipo], lugar: f[donde], importe: aCentimos(f[iI]), estado: f[iE],
+      tipo: plano(f[tipo]), dia: unDia(f[fecha] ?? ''), hora: unaHora(f[hora] ?? ''),
+      sustituido: Boolean(f[iC] && tabla[ultima.get(plano(f[iC]))] !== f)
+    }));
+  return { lectura: { clave: 'libro', tipo: 'actuales', id, cuando: de, leido: new Date().toISOString(), datos: { actual: dia(de), filas, avisos, libro: true, ...(registro.length ? { registro } : {}) } } };
 }
 // Con el libro, lo que decía «Excel» dice «libro». Solo cambian las palabras: los números son los mismos.
 const PALABRAS = [[/ de la hoja APLICACION/g, ''], [/\bde los Excel\b/g, 'del libro'], [/\blos Excel\b/g, 'el libro'], [/\bExcel\b/g, 'libro'], [/\b(el|al|del) motor\b/gi, '$1 libro']];
@@ -107,15 +115,142 @@ const cerca = (a, b, n = 3) => Boolean(a && b) && Math.abs(diasEntre(a, b)) <= n
 // Se reconoce por la clave `caja` o por el concepto («Caja de la tarde»), y va con las cajas de los turnos.
 const esCaja = (f) => f.clave === 'caja' || (['corte', 'recuento', 'ingreso'].includes(f.clave) && /^caja\b.*\b(manana|tarde)\b/.test(plano(f.texto)));
 
+// Las fechas y la suma solo sirven para preguntar. Se preservan las horas y
+// los sitios de los pagos reales, incluso si hay un recuento entre dos salidas.
+function puedeSumar(opciones,total) {
+  const sumas=new Set([0]);
+  for (const {importe} of opciones) {
+    for (const suma of [...sumas]) {
+      if (suma+importe===total) return true;
+      if (suma+importe<total) sumas.add(suma+importe);
+      if (sumas.size>10000) return true; // Si no se puede descartar, pedir contraste.
+    }
+  }
+  return false;
+}
+
+function gruposDePago(filas,v,dudas,asociados) {
+  const mano=lista(v,'pago').filter(m=>!m.varios && m.datos.pagado && m.datos.con!=='aparte' &&
+    !m.datos.excel && !m.clave.startsWith('pago|recibo ') && !m.clave.startsWith(DEL_EXCEL));
+  const grupos=[], usados=new Set(), reunidos=new Set(), omitirManuales=new Set(), sitios=new Map(), origenes=new Map(), declarados=new Map();
+  const repeticiones=new Map();
+  const importados=filas.map(f=>{
+    // Una fila sin código conserva su propia identidad, incluso si hay dos iguales.
+    const huella=JSON.stringify([f.clave,f.conceptoOrigen || f.texto,f.dia,f.hora,f.donde,f.importe,f.codigo]);
+    const n=(repeticiones.get(huella)??0)+1;
+    repeticiones.set(huella,n);
+    const id=f.codigo?'#'+f.codigo:(f.conceptoOrigen || f.texto);
+    return {f,id,clave:f.codigo?id:'fila|'+huella+'|'+n,sitio:sitioDe(f.donde),pagado:instante(f),importe:f.importe};
+  });
+  const compatibles=(p,q)=>p.de===(q.sitio==='banco'?'banco':'caja') &&
+    (!(p.sitio||p.sale) || !q.sitio || (p.sitio||p.sale)===q.sitio);
+  const candidato=(p,q)=>p.importe>0 && p.importe<q.importe && cerca(dia(p.pagado),dia(q.pagado),30);
+  function comprobar(g) {
+    const {clave,id,importe,opciones,inverso}=g;
+    opciones.sort((a,b)=>a.clave.localeCompare(b.clave));
+    const anterior=v.get(clave)?.distintos.some(x=>x.datos);
+    if (!anterior && (opciones.length<2 || !puedeSumar(opciones,importe))) return;
+    const ref=JSON.stringify([id,dia(g.cuando),g.cuando.slice(11),g.donde,importe,opciones]);
+    const decision=dato(v,clave);
+    const claves=decision?.ref===ref && Array.isArray(decision.claves) ? decision.claves : null;
+    const elegidos=opciones.filter(p=>claves?.includes(p.clave));
+    const miembros=[g.miembro,...elegidos.map(p=>p.clave)];
+    let estado='pendiente';
+    if (claves?.length===0) {
+      estado='distintos';
+      for (const p of opciones) {
+        const manual=inverso?g.miembro:p.clave;
+        const archivo=inverso?p.clave:g.miembro;
+        if(!declarados.has(manual)) declarados.set(manual,new Set());
+        declarados.get(manual).add(archivo);
+      }
+    }
+    else if (claves && elegidos.length>=2 && elegidos.length===claves.length &&
+      new Set(miembros).size===miembros.length && miembros.every(k=>!usados.has(k) && !asociados.has(k)) &&
+      elegidos.every(p=>p.compatible) && elegidos.reduce((s,p)=>s+p.importe,0)===importe) {
+      estado='juntos';
+      for (const k of miembros) usados.add(k);
+      if (inverso) {
+        omitirManuales.add(g.miembro);
+        for (const p of elegidos) origenes.set(p.clave,p.sitio || sitioDe(g.donde));
+      } else {
+        reunidos.add(g.miembro);
+        for (const p of elegidos) sitios.set(p.clave,p.sitio || sitioDe(g.donde));
+      }
+    } else dudas.push('Confirmar si el pago '+id+' reúne varias salidas '+(inverso?'del archivo':'a mano'));
+    grupos.push({...g,ref,estado});
+  }
+  for (const q of importados) {
+    const opciones=mano.filter(({datos:p})=>candidato(p,q)).map(({clave,datos:p})=>({
+      clave,texto:p.texto,importe:p.importe,pagado:p.pagado,sitio:p.sitio||p.sale||'',de:p.de,compatible:compatibles(p,q)
+    }));
+    comprobar({clave:'grupoPago|'+q.clave,id:q.id,miembro:q.clave,opciones,importe:q.importe,cuando:q.pagado,donde:q.f.donde});
+  }
+  for (const {clave,datos:p} of mano) {
+    const opciones=importados.filter(q=>candidato(q,p)).map(q=>({
+      clave:q.clave,texto:q.id,importe:q.importe,pagado:q.pagado,sitio:q.sitio,compatible:compatibles(p,q)
+    }));
+    comprobar({clave:'grupoManual|'+clave,id:p.texto,miembro:clave,opciones,importe:p.importe,cuando:p.pagado,donde:p.sitio||p.sale||p.de,inverso:true});
+  }
+  const clavesArchivo=new Map(importados.map(q=>[q.f,q.clave]));
+  const reservado=(p,f)=>sitios.has(p.claveAgrupada) || origenes.has(clavesArchivo.get(f)) ||
+    declarados.get(p.claveAgrupada)?.has(clavesArchivo.get(f));
+  const origenArchivo=f=>origenes.get(clavesArchivo.get(f)) || sitioDe(f.donde);
+  return {grupos,reunidos:new Set(importados.filter(q=>reunidos.has(q.clave)).map(q=>q.f)),omitirManuales,sitios,reservado,origenArchivo};
+}
+
+// Las dos vías comparten la misma regla. Si ya hay algo parecido en el
+// aparato se conserva y se pide aclaración. Ni día ni importe identifican un hecho.
+function movimientosLibro(base, hechos, v, ahora, dudas) {
+  const locales = lista(v,'mueve'), porRevisar = {}, vinculados = new Set();
+  const nuevos = [];
+  for (const f of hechos) {
+    const sitio = plano(f.donde), cuando = instante(f);
+    const que = new Map([['traslado',sitio==='casa'?'aCasa':'aEstanco'],['al banco','alBanco'],
+      ['del banco','delBanco'],['recogida completa','recojo'],['recogida parcial','recojo']]).get(f.caso);
+    if (!que || !f.codigo || f.estado || !f.hora || cuando > ahora || !(f.importe > 0) || !['casa','estanco'].includes(sitio)) {
+      dudas.push('Revisar el movimiento ' + (f.codigo || f.texto));
+      continue;
+    }
+    const m = { que, cuando, importe:f.importe, sitio };
+    if (que==='recojo') Object.assign(m,{maquina:f.texto,queda:f.caso==='recogida parcial'?'si':'no'});
+    const posibles = locales.filter(({datos:x}) => x.que === que &&
+      (x.cuando === cuando || (dia(x.cuando) === f.dia && x.importe === f.importe && (!x.sitio || x.sitio===sitio))) &&
+      (que!=='recojo' || mismaMaquina(x.maquina, f.texto)));
+    const ref = JSON.stringify([f.codigo,que,cuando,sitio,f.importe,f.texto,m.queda]);
+    let enlaces=0, falta=false;
+    for (const p of posibles) {
+      const eleccion = p.datos.cotejo?.[ref];
+      const compatible = p.datos.importe===m.importe && (!p.datos.sitio || p.datos.sitio===m.sitio) &&
+        (que!=='recojo' || p.datos.queda===m.queda);
+      // Conservar la decisión visible para poder rectificarla, incluso tras el recuento.
+      (porRevisar[p.clave]??=[]).push({ref,codigo:f.codigo,cuando,importe:f.importe,sitio,compatible,eleccion});
+      if (eleccion==='otro') continue;
+      if (eleccion==='mismo' && compatible) {
+        enlaces++;
+        if (vinculados.has(p.clave)) falta=true;
+        vinculados.add(p.clave);
+      } else falta=true;
+    }
+    if (falta || enlaces>1) dudas.push('Comprobar el movimiento ' + f.codigo + ' que también figura a mano');
+    if (!falta && !enlaces) nuevos.push(m);
+  }
+  if (Object.keys(porRevisar).length) base = {...base,porRevisar};
+  if (!nuevos.length) return base;
+  const {entradas,movidos,recogidasMano} = movimientosDe(nuevos,'en el libro');
+  return {...base, entradas:[...(base.entradas??[]),...entradas],movidos:[...(base.movidos??[]),...movidos],
+    recogidas:[...(base.recogidas??[]).filter(p=>p.importe!=null || !recogidasMano.some(r=>r.maquina===p.maquina && dia(r.cuando)===dia(p.cuando))),...recogidasMano]};
+}
 export function antes(base, { filas: todas, avisos, actual, libro }, v, ahora, ls = []) {
   const filas = todas.filter((f) => !esCaja(f)), turnoCaja = (f) => { const t = plano(f.texto), T = base.ajustes.turnos; return (T.find((x) => t.includes(plano(x.nombre))) ?? T.find((x) => f.hora && f.hora <= sumaMin(x.cierra, 60) && f.hora > x.abre))?.nombre; };
   const cajas = todas.filter((f) => esCaja(f) && f.dia && f.estado !== 'por confirmar').map((f) => ({ dia: f.dia, turno: turnoCaja(f), importe: f.importe, contada: f.clave === 'recuento' || /^contad/.test(f.sabe), texto: f.texto }));
   // Sin fecha: un pago, un préstamo por devolver y lo que está por confirmar se enseñan aparte, sin contar.
-  const hoy = dia(ahora), dudas = [], dice = [...avisos], aparte = [], SIN = { pago: ['', 'pendiente', 'por confirmar'], prestamo: ['', 'pendiente', 'por confirmar'], ingreso: ['por confirmar'] }, son = (k) => filas.filter((f) => f.clave === k && (f.dia || SIN[k]?.includes(f.estado)));
+  const hoy = dia(ahora), dudas = [...(base.dudas ?? [])], dice = [...avisos], aparte = [], SIN = { pago: ['', 'pendiente', 'por confirmar'], prestamo: ['', 'pendiente', 'por confirmar'], ingreso: ['por confirmar'] }, son = (k) => filas.filter((f) => f.clave === k && (f.dia || SIN[k]?.includes(f.estado)));
   // El mismo código dos veces es el mismo hecho: una vez si dicen lo mismo; si no, no se elige (S22).
   const hechos = (k) => { const g = new Map(); for (const f of son(k)) { const c = f.codigo || `${f.texto}|${f.dia}|${f.importe}|${g.size}`; if (!g.has(c)) g.set(c, []); if (!g.get(c).some((x) => x.importe === f.importe && x.estado === f.estado)) g.get(c).push(f); }
     return [...g.values()].map((x) => { if (x.length > 1) { dice.push(`${x[0].texto} sale en los Excel con dos datos distintos: ${x.map((y) => `${y.importe == null ? 'sin importe' : euros(y.importe)}${y.estado ? ` (${y.estado})` : ''}`).join(' y ')}. No elijo`); dudas.push(x[0].texto); } return x[0]; }); };
 
+  if (libro) base = movimientosLibro(base, hechos('movimiento'), v, ahora, dudas);
   // Dónde está el dinero: de cada sitio, la foto más reciente. Un recuento manda sobre un cálculo de la misma hora.
   const fotos = [...son('corte'), ...son('recuento')].filter((f) => f.estado !== 'por confirmar').map((f) => ({ ...f, cuando: instante(f), sitio: sitioDe(f.donde), contado: f.clave === 'recuento' }));
   for (const f of fotos) { if (!f.sitio) { dice.push(`No conozco el sitio «${f.donde}» de la hoja ${HOJA}. No lo sumo`); dudas.push(`Qué sitio es «${f.donde || f.texto}»`); } if (!f.hora) { dice.push(`${f.donde}: el Excel no dice a qué hora es ese dinero`); dudas.push(`La hora del dinero de ${f.donde}`); } }
@@ -203,7 +338,7 @@ export function antes(base, { filas: todas, avisos, actual, libro }, v, ahora, l
     for (const l of sacaE.dudosas) aparte.push({ texto: l.texto, importe: l.importe, estado: 'por confirmar: no está sumado' });
   }
   // Las facturas de Logista ya dicen cuánto se paga y qué día: si no está apuntado en ningún sitio, sale de ellas (S34).
-  const deF = conFacturas(saca, sacaDeFacturas(ls, { pagadas: [...diasPagados(v), base.pagada, ...[...deSaca.keys()].filter(pagadaE)], hoy, v, cerrados: base.ajustes.cerrado }), hoy), avisosF = deF.avisos;
+  const deF = revisarFacturas(saca, ls, { pagadas: [...diasPagados(v), base.pagada, ...[...deSaca.keys()].filter(pagadaE)], hoy, v, cerrados: base.ajustes.cerrado }), avisosF = deF.avisos;
   // Lo que se dudaba de una saca deja de importar si la que toca es otra, y que falte el importe solo se dice si tampoco lo traen las facturas.
   if (deF.deFacturas && dudas.includes('Cuánto es la saca')) dudas.splice(dudas.indexOf('Cuánto es la saca'), 1);
   saca = deF.saca; dudas.push(...deF.dudas); if (saca?.excel && !saca.oficial && !saca.lineas.length) dudas.push('Cuánto es la saca');
@@ -220,16 +355,69 @@ export function antes(base, { filas: todas, avisos, actual, libro }, v, ahora, l
   // Pagos y préstamos. Un hecho que está en los dos sitios cuenta una vez; con dos importes, no se elige.
   const corteDe = { banco: fotos.filter((f) => f.sitio === 'banco').map((f) => f.cuando).sort().at(-1) ?? '', caja: deExcel ? recuento.cuando : '' }, hastaCaja = deExcel ? recuento.hasta : '', suSitio = (x) => { const s = x.sale ?? x.sitio; return deExcel && recuento.porSitio?.[s] ? s : null; }, enDe = (f) => (sitioDe(f.donde) === 'banco' ? 'banco' : 'caja');
   const con = (f) => { const p = plano(f.con); return p === 'cuenta' ? { con: 'cuenta' } : /^aparte\b/.test(p) ? { con: 'aparte', conQue: f.con.replace(/^\s*aparte\s*:?\s*/i, '') || 'otro dinero' } : { con: null }; };
-  const deE = [...hechos('pago'), ...hechos('prestamo').filter((f) => f.estado !== 'cobrado').map((f) => ({ ...f, texto: `Préstamo por devolver${f.codigo ? ` ${f.codigo}` : ''}` }))], M = [...(base.pagos ?? [])], pagos = [];
+  const deE = [...hechos('pago'), ...hechos('prestamo').filter((f) => f.estado !== 'cobrado').map((f) => ({ ...f, conceptoOrigen:f.texto, texto: `Préstamo por devolver${f.codigo ? ` ${f.codigo}` : ''}` }))], M = [...(base.pagos ?? [])], pagos = [];
   // Lo completado aquí se une por el código del pago. Sin código, por el nombre, y solo si no hay otro igual: si los hay, no se elige.
   const idDe = (f) => (f.codigo ? `#${f.codigo}` : f.texto), deId = (id) => deE.filter((f) => idDe(f) === id);
+  const asociados = Map.groupBy(M.filter(p => p.excel), p => p.excel);
+  // Un pago parcial comunicado por dos vías solo se une por decisión y código.
+  // El importe y la fecha sirven para advertir, no identifican el pago.
+  const esParte = f => f.estado==='pagado' && f.codigo && (f.clave==='prestamo' || /^PARTE-/i.test(f.codigo));
+  const {grupos,reunidos,omitirManuales,sitios:sitiosGrupo,reservado,origenArchivo}=gruposDePago(deE.filter(f=>f.estado==='pagado' && f.importe>0 && con(f).con!=='aparte'),v,dudas,asociados);
+  for (let i=M.length-1;i>=0;i--) {
+    const k=M[i].claveAgrupada;
+    if (omitirManuales.has(k)) M.splice(i,1);
+    else if (sitiosGrupo.get(k)) M[i]={...M[i],sitio:sitiosGrupo.get(k)};
+  }
+  if (grupos.length) base={...base,gruposPago:grupos};
+  const pagosPorRevisar = {};
+  for (const id of asociados.keys()) if (/^#PARTE-/i.test(id) && !deId(id).length)
+    dudas.push('Revisar el vínculo con '+id+' en Otros pagos. Esa parte ya no está en el libro');
+  // Un vencimiento no es una fecha de pago. Si solo sabemos que se pagó
+  // en una de las dos fuentes, no basta la distancia entre esas dos fechas.
+  const comparar = (p,f) => {
+    if (!p.importe || p.importe!==f.importe || p.con==='aparte' || con(f).con==='aparte' || p.recibo || p.pagado==='ya') return false;
+    if (esParte(f) && p.pagado) return cerca(dia(p.pagado),f.dia);
+    if (!f.dia || plano(p.texto)!==plano(f.texto)) return false;
+    // Dos vencimientos cercanos merecen revisión. Si solo se conserva
+    // el día del pago, incluir adelantos de hasta quince días sin mezclar meses.
+    if (f.estado==='pagado') return p.pagado ? cerca(dia(p.pagado),f.dia) : cerca(p.vence,f.dia,15);
+    if (!p.pagado || p.vence===f.dia) return false;
+    return p.vence ? cerca(p.vence,f.dia) || cerca(dia(p.pagado),f.dia) : cerca(dia(p.pagado),f.dia,15);
+  };
+  const manualesPago=lista(v,'pago');
+  for (const f of deE) {
+    if (reunidos.has(f) || f.estado==='por confirmar' || con(f).con==='aparte') continue;
+    const id=idDe(f), origen=sitioDe(f.donde), cuando=instante(f);
+    for (const {clave,datos:p,varios} of manualesPago) {
+      if (varios || omitirManuales.has(clave) || reservado({claveAgrupada:clave},f) || p.con==='aparte' || clave.startsWith('pago|recibo ') || clave.startsWith(DEL_EXCEL)) continue;
+      const sitio=p.sitio || p.sale;
+      const compatible = p.importe===f.importe && (!p.pagado || f.estado!=='pagado' || (p.de===enDe(f) && (!sitio || !origen || sitio===origen)));
+      if (p.excel) {
+        if (esParte(f) && p.excel===id && !compatible) dudas.push('Revisar el importe y el origen del pago '+id);
+        continue;
+      }
+      if (!comparar(p,f)) continue;
+      const par=[id,cuando,f.importe,f.donde,p.pagado,p.de,sitio];
+      if (!esParte(f) || !p.pagado) par.push(f.estado,p.vence,plano(f.texto));
+      const ref=JSON.stringify(par);
+      const distinto=p.otrosPagos?.[ref]===true;
+      (pagosPorRevisar[clave]??=[]).push({ref,id,cuando,origen,distinto,compatible:compatible && !asociados.has(id) && deId(id).length===1});
+      if (!distinto) dudas.push('Confirmar si el pago '+id+' ya se apuntó a mano');
+    }
+  }
+  if (Object.keys(pagosPorRevisar).length) base={...base,pagosPorRevisar};
+  for (const [id, grupo] of asociados) if (grupo.length > 1) {
+    dudas.push('Qué apunte corresponde a ' + id);
+    dice.push('Hay dos apuntes vinculados a ' + id + '. Revisa cuál es el mismo antes de usar la cuenta');
+  }
   for (const p of M) if (p.excel && deId(p.excel).length > 1) dice.push(`${p.texto}: en el Excel hay varios con ese nombre y no sé cuál es el que se completó aquí. Cuento también el de aquí: si es uno de ellos, quita el de aquí`);
   for (const f of deE) {
+    if (reunidos.has(f)) continue;
     if (f.estado === 'por confirmar') { aparte.push({ texto: f.texto, importe: f.importe, estado: 'por confirmar: no está restado' }); continue; }
-    const e = { texto: f.texto, importe: f.importe, deExcel: idDe(f), ...(f.estado === 'pagado' ? { pagado: instante(f), de: enDe(f), sale: sitioDe(f.donde), con: 'cuenta' } : { vence: f.dia, ...con(f) }) };
-    const deEseDia = (p) => (p.variantes?.filter(Boolean) ?? [p]).some((q) => cerca(q.pagado ? dia(q.pagado) : q.vence, f.dia)), i = M.findIndex((p) => (p.excel ? p.excel === idDe(f) && deId(p.excel).length === 1 : deEseDia(p) && plano(p.texto) === plano(f.texto))), m = i < 0 ? null : M.splice(i, 1)[0];
+    const e = { texto: f.texto, importe: f.importe, deExcel: idDe(f), ...(f.estado === 'pagado' ? { pagado: instante(f), de: enDe(f), sale: origenArchivo(f), ...(con(f).con==='aparte' ? con(f) : {con:'cuenta'}) } : { vence: f.dia, ...con(f) }) };
+    const deEseDia = (p) => (p.variantes?.filter(Boolean) ?? [p]).some((q) => cerca(q.pagado ? dia(q.pagado) : q.vence, f.dia)), i = M.findIndex((p) => (p.excel ? p.excel === idDe(f) && deId(p.excel).length === 1 && asociados.get(p.excel).length === 1 : !reservado(p,f) && !asociados.has(idDe(f)) && (p.con==='aparte')===(e.con==='aparte') && !(esParte(f) && p.pagado) && !comparar(p,f) && (deEseDia(p) || (p.pagado && f.estado!=='pagado' && f.dia && p.vence===f.dia)) && plano(p.texto) === plano(f.texto))), m = i < 0 ? null : M.splice(i, 1)[0];
     // Con otro nombre no se sabe si es el mismo: se restan los dos y se dice.
-    const otro = !m && M.find((p) => p.importe != null && p.importe === f.importe && deEseDia(p)); if (otro) dice.push(`${e.texto}, del Excel, y ${otro.texto}, de aquí, tienen el mismo importe y casi la misma fecha. Si son lo mismo, quita el de aquí`);
+    const otro = !m && !esParte(f) && M.find((p) => !comparar(p,f) && !reservado(p,f) && p.importe != null && p.importe === f.importe && deEseDia(p)); if (otro) dice.push(`${e.texto}, del Excel, y ${otro.texto}, de aquí, tienen el mismo importe y casi la misma fecha. Si son lo mismo, quita el de aquí`);
     // Si dos aparatos han puesto cosas distintas, se une con cada una. Solo si todas dan lo mismo se sabe qué es.
     const une = (x) => {
       const y = { ...e };
@@ -259,7 +447,10 @@ export function antes(base, { filas: todas, avisos, actual, libro }, v, ahora, l
   const entran = [...hechos('ingreso'), ...hechos('prestamo').filter((f) => f.estado === 'cobrado').map((f) => ({ ...f, texto: `Préstamo recibido${f.codigo ? ` ${f.codigo}` : ''}` }))], entradas = [], E = [...(base.entradas ?? [])];
   for (const f of entran) {
     if (f.estado !== 'cobrado') { aparte.push({ texto: f.texto, importe: f.importe, estado: f.estado === 'por confirmar' ? 'por confirmar: no está sumado' : `se espera el ${corta(f.dia)}: no está sumado` }); continue; }
-    const en = enDe(f), i = E.findIndex((e) => e.importe === f.importe && e.en === en && cerca(dia(e.cuando), f.dia)), [suya] = i >= 0 ? E.splice(i, 1) : [];
+    if (plano(f.sabe) !== 'independiente' && E.some(e => e.trasladoLibro && e.importe===f.importe && e.en===enDe(f) && cerca(dia(e.cuando),f.dia))) {
+      dudas.push('Confirmar si ' + (f.codigo || f.texto) + ' es un ingreso independiente del traslado');
+    }
+    const en = enDe(f), i = E.findIndex((e) => !e.trasladoLibro && e.importe === f.importe && e.en === en && cerca(dia(e.cuando), f.dia)), [suya] = i >= 0 ? E.splice(i, 1) : [];
     entradas.push({ cuando: instante(f), texto: f.texto, importe: f.importe, en, sale: sitioDe(f.donde), estado: `cobrado el ${corta(f.dia)}, en el Excel`, ...(suya?.deCaja ? { deCaja: true } : {}) });
   }
   // Llevar dinero al banco o sacarlo son dos apuntes con el mismo nombre de fondo: cada uno mira el corte de su sitio.
@@ -356,7 +547,7 @@ const trasPagar = ({ pagadaLibro: p, ...d }) => { const viejo = (x) => (x.cuando
 export function juntarTodo(base, lecturas, v, ahora) {
   const l = actualDe(lecturas), ls = [...vigentes(lecturas).values()], hoy = dia(ahora);
   if (!l) {
-    const { saca, avisos, dudas, deFacturas, supuesta } = conFacturas(base.saca, sacaDeFacturas(ls, { pagadas: [...diasPagados(v), base.pagada], hoy, v, cerrados: base.ajustes.cerrado }), hoy);
+    const { saca, avisos, dudas, deFacturas, supuesta } = revisarFacturas(base.saca, ls, { pagadas: [...diasPagados(v), base.pagada], hoy, v, cerrados: base.ajustes.cerrado });
     const b = { ...base, saca, ...(supuesta ? { pagada: [base.pagada, `${supuesta}T23:59`].filter(Boolean).sort().at(-1) } : {}), avisosMano: [...(base.avisosMano ?? []), ...avisos], dudas: [...(base.dudas ?? []), ...dudas], ...(deFacturas ? { prevision: preverMano(base, v, hoy, saca) } : {}) };
     return conCorte(conCobrados(conRecibos(componer(b, lecturas, ahora), lecturas, ls), lecturas), v);
   }

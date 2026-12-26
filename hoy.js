@@ -22,7 +22,15 @@ export function tareas({ d, r, apuntes = [], falta = null, v, cal }) {
   // Igual que la cuenta (S10): manda lo que se contestó al contar; la hora, solo si no se sabe.
   const dentro = (f, t) => (u ? orden(f, t.nombre) <= orden(u.dia, u.turno) : R.sinAyer || R.cerrados != null ? f < (R.sinAyer ?? diaR) || (f === diaR && T.indexOf(t) < (R.cerrados ?? 0)) : `${f}T${t.cierra}` <= R.cuando);
   const abre = !cerrados.includes(semana(hoy)) && !festivo(hoy, v), dias = [abiertoAntes(hoy, cerrados, v), ...(abre ? [hoy] : [])];
-  for (const f of d.recuento ? dias : []) for (const t of T) {
+  // Conservar los turnos antiguos aún sin caja en su enlace original.
+  const antiguas = new Map();
+  for (const x of r.sinCaja ?? []) {
+    if (x.dia >= dias[0] || cerrados.includes(semana(x.dia)) || festivo(x.dia,v)) continue;
+    if (!antiguas.has(x.dia)) antiguas.set(x.dia,new Set());
+    antiguas.get(x.dia).add(x.turno);
+  }
+  for (const f of d.recuento ? [...antiguas.keys(),...dias] : []) for (const t of T) {
+    if (antiguas.has(f) && !antiguas.get(f).has(t.nombre)) continue;
     if ((f === hoy && d.ahora.slice(11) < t.cierra) || dentro(f, t)) continue;
     const c = hechas.get(`${f}|${t.nombre}`), ya = (d.turnos ?? []).find((x) => x.dia === f && x.turno === t.nombre)?.estado === 'contada';
     pon(`Contar la caja ${f === hoy ? 'de hoy' : f === sumarDias(hoy, -1) ? 'de ayer' : `del ${larga(f)}`}, ${t.nombre}`, c ? c.importe !== null : ya, c && c.importe === null ? 'Hay dos importes distintos' : !c && !ya && t === T.at(-1) && ['12-24', '12-31'].includes(f.slice(5)) ? 'Si esa tarde no se abrió, pon 0' : '', `caja ${f}|${t.nombre}`);
@@ -65,7 +73,9 @@ export function manana({ d, cal = null }) {
 // Cuánto hay que vender en la tienda para que la saca salga justa. Reparte lo que hace falta como reparte los días la previsión:
 // así un sábado pide más que un martes y un día cerrado no pide nada. null si no se sabe o no queda nada por vender.
 export function ritmo(d, r) {
-  if (!d.saca || r.incompleta.length) return null;
+  // El saldo aún contiene la estimación de la caja que falta. No se
+  // puede repartir esa cantidad como si fuera una venta posible de hoy.
+  if (!d.saca || r.incompleta.length || r.sinCaja?.some(x=>x.dia<dia(d.ahora))) return null;
   const van = r.lineas.filter((l) => l.grupo === 'espera').flatMap((l) => l.partes ?? []).filter((p) => !p.maquina && p.normal > 0);
   const previsto = van.reduce((s, p) => s + p.normal, 0); if (!previsto) return null;
   const hace = Math.max(0, previsto + r.normal), de = (f) => van.filter((p) => p.dia === f).reduce((s, p) => s + p.normal, 0), hoy = de(dia(d.ahora));

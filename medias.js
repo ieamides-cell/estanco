@@ -12,7 +12,7 @@ export function dejarMedias() { ahora = null; vivo = null; poner = null; pintarM
 // Lo de más de un día ya no sirve: el dinero se ha movido.
 export const sirve = (x, cuando = Date.now()) => Boolean(x?.campos && QUE[x.tipo] && cuando - Date.parse(x.desde) < 24 * 3600000);
 export function traerMedias(x) { ahora = sirve(x) ? x : null; pintarMedias(); }
-export const tocaPoner = (tipo) => poner?.tipo === tipo;
+export const tocaPoner = (tipo) => Boolean(poner) && poner.tipo === tipo;
 export const loQueToca = (tipo) => { if (!tocaPoner(tipo)) return null; const x = poner; poner = null; return x.campos; };
 
 const local = (iso) => { const f = new Date(iso), p = (x) => String(x).padStart(2, '0'); return { dia: `${f.getFullYear()}-${p(f.getMonth() + 1)}-${p(f.getDate())}`, hora: `${p(f.getHours())}:${p(f.getMinutes())}` }; };

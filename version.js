@@ -1,7 +1,7 @@
 // Qué versión del programa lleva cada aparato. Uno con la vieja no entiende lo apuntado con la nueva y puede enseñar otra cifra.
 import { el, boton } from './apuntar.js';
 
-export const PROGRAMA = 57; // el mismo número que en sw.js: publicar.py y las pruebas lo comprueban
+export const PROGRAMA = 58; // el mismo número que en sw.js: publicar.py y las pruebas lo comprueban
 const DIAS = 14; // de un aparato que lleva más sin usarse no se avisa en el inicio: solo sale en la lista de aparatos
 const CON_BOTON = 49; // desde esta, un aparato atrasado se pone al día con el botón «Actualizar»
 const $ = (id) => document.getElementById(id), espera = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -20,7 +20,7 @@ const alTocar = (e) => { const i = e.target; if (i.matches?.('input, textarea, s
 // Cambiada es que no está como al empezar: si se vuelve a poner lo de antes, no hay nada que perder. En las casillas fijas, una vacía es que ya se ha guardado.
 const cambiada = (i) => (i.deInicio !== undefined ? estado(i) !== i.deInicio : Boolean(i.value) && estado(i) !== (inicio.get(i) ?? (['checkbox', 'radio'].includes(i.type) ? String(i.defaultChecked) : '')));
 // Lo escrito en otra pantalla de la aplicación también cuenta: no está a la vista, pero sigue ahí. Las pruebas del plan y de «¿Y si…?» no: no se guardan en ningún sitio. Elegir el turno de una caja sin escribir nada, tampoco (`data-elige`).
-const aMedias = () => [...tocados].some((i) => i.isConnected && !i.closest('[hidden], #ensayo, #plan, [data-elige]') && cambiada(i));
+export const aMedias = () => [...tocados].some((i) => i.isConnected && !i.closest('[hidden], #ensayo, #plan, [data-elige]') && cambiada(i));
 
 export function pintarVersion(x) {
   ultima = x; if (!x) { avisado = false; fallo = ''; tocados.clear(); }
