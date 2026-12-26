@@ -52,10 +52,20 @@ export async function abrirCopia(c, maestra) {
 }
 
 // Cómo va lo de las copias, mirando lo que han apuntado todos los aparatos. `falta`: toca hacer otra.
+// Lo que queda apuntado de una copia ya comprobada. Una en la que faltaban datos no vale por una entera: se guarda aparte y no tapa la última buena.
+export function anotaCopia(antes, { cuando, familia, aparatos, danadas }) {
+  if (danadas) return { ...antes, parcial: antes?.parcial?.cuando > cuando ? antes.parcial : { cuando, familia, aparatos, danadas } };
+  if (antes?.cuando > cuando) return antes;
+  return { cuando, familia, aparatos, ...(antes?.parcial?.cuando > cuando ? { parcial: antes.parcial } : {}) };
+}
+// Si ya consta, en cualquier aparato, una como esa o más nueva.
+export const copiaApuntada = (contenidos, { cuando, danadas }) => contenidos.some((c) => c.copia?.cuando >= cuando || (danadas && c.copia?.parcial?.cuando >= cuando));
 export function estadoCopia(contenidos, familia, ahora, empezado = '') {
-  const u = contenidos.map((c) => c.copia).filter((x) => x && x.cuando >= empezado).sort((a, b) => a.cuando.localeCompare(b.cuando)).at(-1);
-  if (!u) return { falta: true, texto: 'Todavía no hay ninguna copia comprobada' };
+  const ultima = (xs) => xs.filter((x) => x?.cuando && x.cuando >= empezado).sort((a, b) => a.cuando.localeCompare(b.cuando)).at(-1);
+  const u = ultima(contenidos.map((c) => c.copia)), mala = ultima(contenidos.map((c) => c.copia?.parcial));
+  if (mala && !(u?.cuando >= mala.cuando)) return { falta: true, texto: `La copia en un pincho del ${fecha(mala.cuando)} no está entera: ${mala.danadas === 1 ? 'faltan los datos de una caja dañada' : `faltan los datos de ${mala.danadas} cajas dañadas`}. Guárdala, pero ${u ? `la última entera es del ${fecha(u.cuando)}` : 'todavía no hay ninguna entera'}` };
+  if (!u) return { falta: true, texto: 'Falta la copia en un pincho: todavía no hay ninguna comprobada' };
   const hace = Math.floor((Date.parse(ahora) - Date.parse(u.cuando)) / 864e5);
-  if (u.familia !== familia) return { falta: true, texto: `La última, del ${fecha(u.cuando)}, se abre con la contraseña de antes. Haz otra` };
-  return hace >= DIAS ? { falta: true, texto: `La última es del ${fecha(u.cuando)}, hace ${hace} días. Toca hacer otra` } : { falta: false, texto: `La última es del ${fecha(u.cuando)}` };
+  if (u.familia !== familia) return { falta: true, texto: `La última copia en un pincho, del ${fecha(u.cuando)}, se abre con la contraseña de antes. Haz otra` };
+  return hace >= DIAS ? { falta: true, texto: `La última copia en un pincho es del ${fecha(u.cuando)}, hace ${hace} días. Toca hacer otra` } : { falta: false, texto: `La última copia en un pincho es del ${fecha(u.cuando)}` };
 }

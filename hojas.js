@@ -3,7 +3,7 @@ import { juntar, SITIOS } from './saca.js';
 import { vivos } from './mano.js';
 import { verCorte, QUEDA } from './corte.js';
 import { actualDe } from './actuales.js';
-import { vigentes, turnoDe, claseDe, nombreClase, CLASES, ENTRAN, aLocal } from './archivos.js';
+import { vigentes, turnoDe, claseDe, nombreClase, CLASES, ENTRAN, ENTRO, aLocal } from './archivos.js';
 import { dia, sumarDias } from './dinero.js';
 import { apuntesDe, nombreBanco } from './movimientos.js';
 import { REPARTO, reparto, diasRepartidos } from './libro.js';
@@ -57,7 +57,9 @@ const MANO = {
   recoge: ['Recogidas previstas', 'Máquina|Día:dia', (x, k) => [[k[0], x.dia]]],
   como: ['Cómo se recoge', 'Máquina|Cómo', (x, k) => [[k[0], x.texto]]],
   fiesta: ['Fiestas locales', 'Día:dia|Fiesta', (x, k) => [[k[0], x.abre ? `${x.nombre}. Ese día se abre` : x.nombre]]],
-  ingreso: ['Ingresos en el banco', 'Día:dia|Importe:euros|De dónde salió', (x, k) => [[k[0], Number(k[2]), uno({ dentro: 'De lo contado', fuera: 'No salió de ahí' }, x.clase)]]],
+  ingreso: ['Ingresos en el banco', 'Día:dia|Importe:euros|De dónde salió', (x, k) => [[k[0], Number(k[2]), uno({ dentro: 'Del efectivo contado', fuera: 'Ya estaba fuera' }, x.clase)]]],
+  entro: ['Dinero que entró en el banco', 'Día:dia|Importe:euros|Qué era', (x, k) => [[k[0], Number(k[1]), uno(ENTRO, x.clase)]]],
+  visto: ['Recibos dados por pagados', 'Recibo del:dia|Importe:euros', (x, k) => { const [, f, i] = k[0].split(' '); return [[f, Number(i)]]; }],
   bizum: ['Bizum que no son ventas', 'Día:dia|Importe:euros|Qué es', (x, k) => [[k[0], Number(k[1]), uno({ venta: 'Sí es una venta', fuera: 'No es una venta' }, x.clase)]]],
   aparta: ['Días fuera de la media', 'De|Día:dia', (x, k) => [[de(k[0]), k[1]]]],
   salida: ['Qué fue cada movimiento', 'Concepto|Turno que empezó el:momento|Importe:euros|Qué fue', (x, k) => [[null, k[0], Number(k[1]), uno(Number(k[1]) > 0 ? ENTRAN : CLASES, x.clase)]]],

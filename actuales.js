@@ -221,16 +221,27 @@ export function antes(base, { filas: todas, avisos, actual, libro }, v, ahora, l
   const corteDe = { banco: fotos.filter((f) => f.sitio === 'banco').map((f) => f.cuando).sort().at(-1) ?? '', caja: deExcel ? recuento.cuando : '' }, hastaCaja = deExcel ? recuento.hasta : '', suSitio = (x) => { const s = x.sale ?? x.sitio; return deExcel && recuento.porSitio?.[s] ? s : null; }, enDe = (f) => (sitioDe(f.donde) === 'banco' ? 'banco' : 'caja');
   const con = (f) => { const p = plano(f.con); return p === 'cuenta' ? { con: 'cuenta' } : /^aparte\b/.test(p) ? { con: 'aparte', conQue: f.con.replace(/^\s*aparte\s*:?\s*/i, '') || 'otro dinero' } : { con: null }; };
   const deE = [...hechos('pago'), ...hechos('prestamo').filter((f) => f.estado !== 'cobrado').map((f) => ({ ...f, texto: `Préstamo por devolver${f.codigo ? ` ${f.codigo}` : ''}` }))], M = [...(base.pagos ?? [])], pagos = [];
+  // Lo completado aquí se une por el código del pago. Sin código, por el nombre, y solo si no hay otro igual: si los hay, no se elige.
+  const idDe = (f) => (f.codigo ? `#${f.codigo}` : f.texto), deId = (id) => deE.filter((f) => idDe(f) === id);
+  for (const p of M) if (p.excel && deId(p.excel).length > 1) dice.push(`${p.texto}: en el Excel hay varios con ese nombre y no sé cuál es el que se completó aquí. Cuento también el de aquí: si es uno de ellos, quita el de aquí`);
   for (const f of deE) {
     if (f.estado === 'por confirmar') { aparte.push({ texto: f.texto, importe: f.importe, estado: 'por confirmar: no está restado' }); continue; }
-    const e = { texto: f.texto, importe: f.importe, ...(f.estado === 'pagado' ? { pagado: instante(f), de: enDe(f), sale: sitioDe(f.donde), con: 'cuenta' } : { vence: f.dia, ...con(f) }) };
-    const deEseDia = (p) => cerca(p.pagado ? dia(p.pagado) : p.vence, f.dia), i = M.findIndex((p) => deEseDia(p) && plano(p.texto) === plano(f.texto)), m = i < 0 ? null : M.splice(i, 1)[0];
+    const e = { texto: f.texto, importe: f.importe, deExcel: idDe(f), ...(f.estado === 'pagado' ? { pagado: instante(f), de: enDe(f), sale: sitioDe(f.donde), con: 'cuenta' } : { vence: f.dia, ...con(f) }) };
+    const deEseDia = (p) => (p.variantes?.filter(Boolean) ?? [p]).some((q) => cerca(q.pagado ? dia(q.pagado) : q.vence, f.dia)), i = M.findIndex((p) => (p.excel ? p.excel === idDe(f) && deId(p.excel).length === 1 : deEseDia(p) && plano(p.texto) === plano(f.texto))), m = i < 0 ? null : M.splice(i, 1)[0];
     // Con otro nombre no se sabe si es el mismo: se restan los dos y se dice.
     const otro = !m && M.find((p) => p.importe != null && p.importe === f.importe && deEseDia(p)); if (otro) dice.push(`${e.texto}, del Excel, y ${otro.texto}, de aquí, tienen el mismo importe y casi la misma fecha. Si son lo mismo, quita el de aquí`);
-    if (m && m.importe != null && e.importe != null && m.importe !== e.importe) { dice.push(`${e.texto}: ${euros(e.importe)} en el Excel y ${euros(m.importe)} aquí. No elijo`); dudas.push(`Cuánto es ${e.texto}`); }
-    // Pagado aquí después del corte: el Excel todavía no lo sabe. Pagado antes y pendiente en el Excel: se avisa y se sigue restando.
-    if (m?.pagado && !e.pagado) { if (m.pagado > (m.de === 'banco' ? corteDe.banco : suSitio(m) ? usa[suSitio(m)].cuando : corteDe.caja)) { pagos.push(m); continue; } dice.push(`${e.texto}: aquí consta pagado el ${cuandoDice(m.pagado)} y en el Excel, que es de después, sigue pendiente. Lo sigo restando`); }
-    pagos.push({ ...e, ...(m?.recibo ? { recibo: m.recibo } : {}), ...(e.con === null && m?.con ? { con: m.con, conQue: m.conQue } : {}) });
+    // Si dos aparatos han puesto cosas distintas, se une con cada una. Solo si todas dan lo mismo se sabe qué es.
+    const une = (x) => {
+      const y = { ...e };
+      if (x && x.importe != null && y.importe != null && x.importe !== y.importe) { dice.push(`${y.texto}: ${euros(y.importe)} en el Excel y ${euros(x.importe)} aquí. No elijo`); if (!dudas.includes(`Cuánto es ${y.texto}`)) dudas.push(`Cuánto es ${y.texto}`); }
+      // Pagado aquí después del corte: el Excel todavía no lo sabe. Pagado antes y pendiente en el Excel: se avisa y se sigue restando.
+      if (x?.pagado && !y.pagado) { if (x.pagado > (x.de === 'banco' ? corteDe.banco : suSitio(x) ? usa[suSitio(x)].cuando : corteDe.caja)) return x; dice.push(`${y.texto}: aquí consta pagado el ${cuandoDice(x.pagado)} y en el Excel, que es de después, sigue pendiente. ${y.vence ? 'Lo sigo restando' : 'No está restado, porque no tiene fecha'}`); }
+      // El Excel no trae la fecha y aquí se ha puesto: vale la de aquí. Cuando el Excel la traiga, manda la suya.
+      else if (x && !y.pagado && !y.vence) y.vence = x.vence;
+      return { ...y, ...(m?.recibo ? { recibo: m.recibo, es: m.es, noSon: m.noSon, distinto: m.distinto, iguales: m.iguales, sinDecir: m.sinDecir } : {}), ...(y.con === null && x?.con ? { con: x.con, conQue: x.conQue } : {}) };
+    };
+    const son = (m?.variantes ?? [m]).map(une), distintas = new Set(son.map((x) => JSON.stringify(x))).size > 1;
+    pagos.push(distintas ? { ...son.at(-1), deExcel: e.deExcel, importe: null, variantes: son } : son[0]);
   }
   const llegaA = (en) => (en === 'banco' ? `El Excel llega en el banco al ${cuandoDice(corteDe.banco)}` : `El Excel llega en el efectivo al ${cuandoDice(corteDe.caja)}`);
   // Un recuento físico ya lleva dentro todo lo de antes: solo hay que mirar lo que el Excel calcula.
@@ -300,9 +311,11 @@ export function despues(d) {
     huchas[i < 0 ? huchas.length : i] = h; usados.push([`hucha de ${maquina}`, h.cuando]);
   }
   // Un recibo pendiente del banco puede ser un pago que ya está en el Excel. Ni el importe, ni el día, ni una palabra igual lo prueban: se enseñan los dos y se dice. No resta dos veces, porque sin fecha no se resta.
-  const pagos = d.pagos ?? [], ya = pagos.filter((p) => p.vence && !p.pagado && !p.recibo), delRecibo = (p) => p.recibo.match(/(\d{4}-\d\d-\d\d)/)?.[1];
+  // Si puede ser más de uno, no se elige: se nombran todos. Mientras no se sepa, ninguno se ofrece para dejarlo para después (`losDelBanco`).
+  const pagos = [...(d.pagos ?? [])], ya = pagos.filter((p) => p.vence && !p.pagado && !p.recibo), delRecibo = (p) => p.recibo.match(/(\d{4}-\d\d-\d\d)/)?.[1];
   for (const p of pagos) {
-    const f = p.recibo && !p.vence && !p.pagado && delRecibo(p), q = f && ya.find((x) => x.importe === p.importe && cerca(x.vence, f, 5)); if (!q) continue;
+    const f = p.recibo && !p.vence && !p.pagado && delRecibo(p), qs = f ? ya.filter((x) => x.importe === p.importe && cerca(x.vence, f, 5)) : [], [q] = qs; if (!q) continue;
+    if (qs.length > 1) { const tarde = qs.filter((x) => d.saca?.pago && dia(x.vence) > dia(d.saca.pago)); avisos.push(`${p.texto}${p.banco ? ` («${p.banco}»)` : ''}: es de ${euros(p.importe)}, igual que ${qs.map((x) => `${x.texto}, del ${corta(x.vence)}`).join(', y que ')}. No sé cuál es. Cuento lo apuntado, cada uno en su fecha, y el recibo no${tarde.length ? `. Si es ${tarde.map((x) => x.texto).join(' o ')}, el banco lo puede cobrar antes de la saca: cambia su fecha` : ''}. Si es otra cosa, falta ponerle la fecha`); continue; }
     ya.splice(ya.indexOf(q), 1); avisos.push(`${p.texto}${p.banco ? ` («${p.banco}»)` : ''} y ${q.texto} son de ${euros(p.importe)} y casi del mismo día. ${d.saca?.pago && dia(q.vence) > dia(d.saca.pago) ? `Lo apuntado es para el ${corta(q.vence)}, después de la saca: ahora no resto ninguno de los dos. Si el recibo se cobra antes` : 'Solo cuento lo apuntado. Si el recibo es otra cosa'}, falta ponerle la fecha`);
   }
   // De qué fecha es cada número que sale del Excel, y aviso si tiene más de un día.

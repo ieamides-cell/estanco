@@ -1,7 +1,7 @@
 // Lo que solo se mira: el dinero día a día, «¿Y si…?» y las diferencias de caja. Aquí no se guarda nada.
 import { euros, corta, larga } from './dinero.js';
 import { calcular, loQueFalta } from './saca.js';
-import { camino, loQueSePrueba, probar, diferencias, racha } from './camino.js';
+import { camino, loQueSePrueba, probar, losDelBanco, diferencias, racha } from './camino.js';
 import { ventasTienda, ventasMaquinas } from './prevision.js';
 import { dosSemanas } from './semana.js';
 import { barras } from './dibujo.js';
@@ -74,6 +74,7 @@ function pintarEnsayo(x) {
   if (!q) { olvidarEnsayo(); return; }
   // Si lo que se puede probar no ha cambiado, no se toca lo que se está escribiendo.
   const como = JSON.stringify(q); if (como !== montado) { montar(q); montado = como; }
+  $('notaEnsayo').hidden = ![...losDelBanco(x.d)].some((p) => p.vence);
   resultado();
 }
 function olvidarEnsayo() { montado = ''; campos = null; for (const i of ['camposEnsayo', 'saleEnsayo']) $(i).replaceChildren(); }

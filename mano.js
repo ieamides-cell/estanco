@@ -14,7 +14,7 @@ export const festivo = (f, v) => { if (FIJOS.includes(f.slice(5)) || f === viern
 export function abiertoAntes(f, cerrados = [], v) { let x = sumarDias(f, -1); while (cerrados.includes(semana(x)) || festivo(x, v)) x = sumarDias(x, -1); return x; }
 const semana = (f) => new Date(`${f}T12:00Z`).getUTCDay();
 const igual = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-export const nombreDe = (clave) => ({ cambio: 'el cambio que no se toca', saca: 'la saca', pago: 'un pago', recuento: 'un recuento', corte: 'un corte cero', mueve: 'un movimiento de dinero', semana: 'la previsión de la semana', aparta: 'un día apartado de la media', fiesta: 'una fiesta local', ingreso: 'un ingreso en el banco', bizum: 'un Bizum', distintos: 'si dos apuntes son el mismo', salida: 'un movimiento de la caja', concepto: 'un concepto recordado', entrada: 'un concepto recordado', prev: `la previsión del ${corta(clave.split('|').at(-1) ?? '')}`, recoge: `la recogida de ${clave.split('|')[1]}` }[clave.split('|')[0]] ?? 'un dato');
+export const nombreDe = (clave) => ({ cambio: 'el cambio que no se toca', saca: 'la saca', pago: 'un pago', recuento: 'un recuento', corte: 'un corte cero', mueve: 'un movimiento de dinero', semana: 'la previsión de la semana', aparta: 'un día apartado de la media', fiesta: 'una fiesta local', ingreso: 'un ingreso en el banco', bizum: 'un Bizum', entro: 'dinero que entró en el banco', visto: 'un recibo del banco', distintos: 'si dos apuntes son el mismo', salida: 'un movimiento de la caja', concepto: 'un concepto recordado', entrada: 'un concepto recordado', prev: `la previsión del ${corta(clave.split('|').at(-1) ?? '')}`, recoge: `la recogida de ${clave.split('|')[1]}` }[clave.split('|')[0]] ?? 'un dato');
 
 // clave -> lo que nadie ha sustituido. Si dos aparatos han puesto cosas distintas sin verse, salen las dos: aquí no se elige.
 export function vivos(manuales) {
@@ -29,9 +29,23 @@ export function vivos(manuales) {
 }
 // El dato de una clave, o null si no está, se quitó o hay dos distintos.
 export const dato = (v, clave) => { const x = v.get(clave); return x?.distintos.length === 1 ? x.distintos[0].datos : null; };
-export const lista = (v, tipo) => [...v.values()].filter((x) => x.clave.startsWith(`${tipo}|`) && x.distintos.some((m) => m.datos)).map((x) => ({ clave: x.clave, varios: x.distintos.length > 1, quien: x.distintos.at(-1).quien, creado: x.distintos.at(-1).creado, datos: x.distintos.findLast((m) => m.datos).datos }));
+// Dos aparatos que solo no están de acuerdo en qué recibo del banco es un pago: el pago es el mismo, falta decir cuál.
+const sinCual = ({ es, noSon, iguales, distinto, ...x }) => x, soloCual = (x) => x.distintos.length > 1 && x.distintos.every((m) => m.datos && igual(sinCual(m.datos), sinCual(x.distintos[0].datos)));
+// Dos aparatos que han dado por pagado el mismo recibo, uno con la 56 y otro con la 57: dicen lo mismo.
+const mismoVisto = (x) => x.clave.startsWith('visto|') && x.distintos.every((m) => m.datos && m.datos.iguales === x.distintos[0].datos?.iguales);
+export const lista = (v, tipo) => [...v.values()].filter((x) => x.clave.startsWith(`${tipo}|`) && x.distintos.some((m) => m.datos)).map((x) => ({ clave: x.clave, varios: x.distintos.length > 1, ...(soloCual(x) ? { cual: true } : {}), quien: x.distintos.at(-1).quien, creado: x.distintos.at(-1).creado, datos: x.distintos.findLast((m) => m.datos).datos, ...(x.distintos.length > 1 && !soloCual(x) ? { variantes: x.distintos.map((m) => ({ quien: m.quien, datos: m.datos })) } : {}) }));
 
-export const claveRecibo = (r) => `pago|recibo ${r.dia} ${r.importe} ${r.n}`;
+// Un pago del Excel sin fecha, completado aquí: la clave lleva su nombre, para no tomarlo por otro.
+export const DEL_EXCEL = 'pago|excel ';
+// La de uno dado por pagado lleva además el nombre que le da el banco: el día, el importe y el puesto en la lista no bastan para saber cuál es.
+// La raya separa las partes de la clave. Si el banco la pone en el nombre, se guarda con otra señal: «AGUA|SUR» y «AGUA SUR» son dos recibos.
+const conSenal = (t) => t.replaceAll('¦', '¦0').replaceAll('|', '¦1'), sinSenal = (t) => t.replaceAll('¦1', '|').replaceAll('¦0', '¦');
+export const claveVisto = (r) => `visto|recibo ${r.dia} ${r.importe} ${r.n}|${conSenal(r.texto ?? '')}`;
+// La de uno completado, igual: con el nombre. Sin él, por el puesto en la lista, como hasta la 56.
+export const claveRecibo = (r) => `pago|recibo ${r.dia} ${r.importe} ${r.n}${r.texto ? `|${conSenal(r.texto)}` : ''}`;
+export const nombreRecibo = (clave) => (/^(pago|visto)\|recibo /.test(clave) ? sinSenal(clave.split('|')[2] ?? '') : '');
+// Si esa clave la tiene ya otro recibo, lleva detrás un número. La que lo lleva dice cuál es sin duda, también si el banco no le da nombre.
+export const conNumero = (clave) => clave.split('|').length > 3, sinNumero = (clave) => (conNumero(clave) ? clave.split('|').slice(0, nombreRecibo(clave) ? 3 : 2).join('|') : clave);
 export const claveConcepto = (t, entra = false) => `${entra ? 'entrada' : 'concepto'}|${t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim()}`;
 
 // Un día de previsión: manda lo puesto para ese día; si no, la semana normal. La tienda cierra los festivos; las máquinas venden (S14).
@@ -74,7 +88,7 @@ export const preverMano = (base, v, hoy, saca) => prever(v, { saca, desde: base.
 
 export function aMano(base, manuales, hoy, v = vivos(manuales)) {
   const avisosMano = [];
-  for (const x of v.values()) if (x.distintos.length > 1) avisosMano.push(`Hay dos datos distintos en ${nombreDe(x.clave)}: uno de ${x.distintos.map((m) => m.quien).join(' y otro de ')}. Vuelve a ponerlo para dejar uno`);
+  for (const x of v.values()) if (x.distintos.length > 1 && !mismoVisto(x)) avisosMano.push(`Hay dos datos distintos en ${nombreDe(x.clave)}: uno de ${x.distintos.map((m) => m.quien).join(' y otro de ')}. Vuelve a ponerlo para dejar uno`);
 
   // La saca que toca: la primera sin pagar.
   const ya = pagadas(v), sacas = lista(v, 'saca'), sin = sacas.filter((s) => !s.varios && !ya.has(s.datos.pago)).map((s) => s.datos).sort((a, b) => a.pago.localeCompare(b.pago))[0];
@@ -92,7 +106,11 @@ export function aMano(base, manuales, hoy, v = vivos(manuales)) {
   else if (queda > 0 && !fijo) cambio = { importe: queda, fecha: dia(contado.cuando), delRecuento: true };
   else if (queda > 0 && queda !== fijo.importe) avisosMano.push(`En el recuento hay ${euros(queda)} de cambio que se queda y el fijado es de ${euros(fijo.importe)}. Se quita el fijado`);
 
-  const pagos = lista(v, 'pago').map((p) => ({ ...p.datos, recibo: p.clave.startsWith('pago|recibo ') ? p.clave : undefined, ...(p.varios ? { importe: null } : {}) }));
+  // `variantes`: lo que ha puesto cada aparato, sin elegir. La cuenta mira qué haría cada una con esta saca.
+  const deDonde = (p) => ({ recibo: p.clave.startsWith('pago|recibo ') ? p.clave : undefined, ...(p.clave.startsWith(DEL_EXCEL) ? { excel: p.clave.slice(DEL_EXCEL.length) } : {}) });
+  // `dicho`: lo que se decide cuando un aparato lo da por pagado y otro lo completa. Va en el mismo pago: si los dos aparatos deciden distinto, se ve, y no se pierde la fecha.
+  const todos = lista(v, 'pago'), yaPagado = (p) => !p.variantes && p.datos.dicho === 'pagado', pagadosYa = todos.filter(yaPagado).map((p) => ({ ...p.datos, ...deDonde(p), pagado: 'ya', ...(p.varios ? { es: undefined, noSon: undefined, distinto: undefined, sinDecir: true } : {}) }));
+  const pagos = todos.filter((p) => !yaPagado(p)).map((p) => ({ ...p.datos, ...deDonde(p), ...(p.variantes ? { variantes: p.variantes.map((q) => (q.datos && q.datos.dicho !== 'pagado' ? { ...sinCual(q.datos), ...deDonde(p) } : null)) } : {}), ...(p.varios ? { es: undefined, noSon: undefined, distinto: undefined } : {}), ...(p.cual ? { sinDecir: true } : p.varios ? { importe: null } : {}) }));
   const vistos = new Map();
   for (const p of pagos.filter((x) => x.importe != null && !x.pagado)) { const k = `${p.importe}|${p.vence}`; if (vistos.has(k)) avisosMano.push(`${vistos.get(k)} y ${p.texto} tienen el mismo importe y la misma fecha. Si son el mismo pago, quita uno`); vistos.set(k, p.texto); }
 
@@ -111,6 +129,9 @@ export function aMano(base, manuales, hoy, v = vivos(manuales)) {
   const recogidas = lista(v, 'recoge').filter((r) => !r.varios).map((r) => ({ maquina: r.clave.split('|')[1], cuando: `${r.datos.dia}T23:59`, importe: null })).filter((p) => !recogidasMano.some((r) => (r.junta || r.maquina === p.maquina) && dia(r.cuando) === dia(p.cuando)));
   const prevision = prever(v, { saca, desde: recuentos[0]?.sinAyer ?? dia(recuentos[0]?.cuando ?? hoy), hoy, recogidas, cerrados: base.ajustes.cerrado });
   const clases = {};
-  for (const x of v.values()) if (/^(salida|concepto|entrada|ingreso|bizum)\|/.test(x.clave) && dato(v, x.clave)) clases[x.clave] = dato(v, x.clave).clase;
-  return { ...base, avisosMano, saca, pagada, recuento: contado, recuentoDudoso: duda ? mismos[0].cuando : undefined, cambio, pagos, entradas, movidos, recogidas: [...recogidas, ...recogidasMano], prevision, clases };
+  for (const x of v.values()) if (/^(salida|concepto|entrada|ingreso|bizum|entro)\|/.test(x.clave) && dato(v, x.clave)) clases[x.clave] = dato(v, x.clave).clase;
+  const vistosV = lista(v, 'visto'), claros = vistosV.filter((x) => !x.varios || mismoVisto(v.get(x.clave))), dadosPorPagados = Object.fromEntries(claros.map((x) => [x.clave, x.datos.iguales]));
+  // `dichosPagados`: todos, aunque la lista haya cambiado. `dadosExactos`: los dichos desde la 57, que guarda el nombre tal cual. Los de antes pueden ser de otro de nombre casi igual.
+  const dichosPagados = vistosV.map((x) => x.clave), dadosExactos = claros.filter((x) => v.get(x.clave).distintos.some((m) => m.datos.exacto)).map((x) => x.clave);
+  return { ...base, avisosMano, dadosPorPagados, ...(pagadosYa.length ? { pagadosYa } : {}), ...(dichosPagados.length ? { dichosPagados, dadosExactos } : {}), saca, pagada, recuento: contado, recuentoDudoso: duda ? mismos[0].cuando : undefined, cambio, pagos, entradas, movidos, recogidas: [...recogidas, ...recogidasMano], prevision, clases };
 }

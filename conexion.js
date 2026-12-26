@@ -1,4 +1,5 @@
 // Conectar este aparato con Google, para que se ponga al día con los demás, y ayudar a conectar otro. Solo pantalla.
+import { traer } from './pantallas.js';
 import * as puerta from './puerta.js';
 import { dibujar } from './qr.js';
 
@@ -35,7 +36,7 @@ $('anadir').addEventListener('click', async () => {
   $('anadir').disabled = true;
   try {
     const f = puerta.estado().familia, e = await puerta.enlace(); if (f !== puerta.estado().familia) return;
-    dibujar($('dibujo'), e); enlace = e; familiaDelCodigo = f; $('codigo').hidden = false; $('anadir').textContent = 'Quitar el código'; $('codigo').scrollIntoView({ block: 'nearest' });
+    dibujar($('dibujo'), e); enlace = e; familiaDelCodigo = f; $('codigo').hidden = false; $('anadir').textContent = 'Quitar el código'; traer($('codigo'), 'nearest');
   } catch (e) { console.error(e); di('avisoConexion', 'No se ha podido hacer el código. Prueba otra vez'); } finally { $('anadir').disabled = false; }
 });
 $('copiarEnlace').addEventListener('click', async () => { try { await navigator.clipboard.writeText(enlace); di('avisoCodigo', 'Enlace copiado. Ábrelo en el otro aparato', true); } catch { di('avisoCodigo', 'Este navegador no deja copiarlo. Usa la cámara'); } });

@@ -1,5 +1,5 @@
 // Guardar una copia, comprobarla y sacar los datos a Excel. Solo pantalla.
-import { leerCopia, abrirCopia, estadoCopia, fecha, sello } from './copia.js';
+import { leerCopia, abrirCopia, estadoCopia, anotaCopia, copiaApuntada, fecha, sello } from './copia.js';
 import { hojas } from './hojas.js';
 import { libro } from './excel.js';
 import { deCarpeta, copiar, recuperar, diceMios } from './originales.js';
@@ -35,8 +35,9 @@ async function conBoton(b, hacer) {
   } finally { b.disabled = false; }
 }
 
-async function apuntarCopia(mio, c, cuantos) {
-  if (!mio.apuntada(c.cuando)) await mio.marcar({ cuando: c.cuando, familia: c.llave.familia, aparatos: cuantos });
+async function apuntarCopia(mio, c, d) {
+  const x = { cuando: c.cuando, familia: c.llave.familia, aparatos: d.contenidos.size, danadas: d.danadas };
+  if (!copiaApuntada(mio.contenidos, x)) await mio.marcar((antes) => anotaCopia(antes, x));
 }
 $('hacerCopia').addEventListener('click', (ev) => conBoton(ev.target, async (mio, dice) => {
   const nombre = `COPIA_ESTANCO_${sello(new Date().toISOString())}.json`, sitio = await elegir(nombre, 'Copia del estanco', 'application/json', '.json');
@@ -47,8 +48,8 @@ $('hacerCopia').addEventListener('click', (ev) => conBoton(ev.target, async (mio
   if (!f) { dice(`La copia está en Descargas. Pásala al pincho, pulsa «Comprobar una copia» y elígela allí. Hasta entonces no la doy por hecha. ${peros}`); return; }
   // Se vuelve a leer del sitio donde se ha guardado: solo cuenta si está entera.
   const leida = await leerCopia(f), d = await abrirCopia(leida, c.maestra);
-  await apuntarCopia(mio, leida, d.contenidos.size);
-  dice(`Copia guardada y comprobada: ${resumen(leida.cuando, d.contenidos.size)}. Antes de sacar el pincho, expúlsalo. ${peros}`, !peros);
+  await apuntarCopia(mio, leida, d);
+  dice(`${d.danadas ? 'Copia guardada, pero no está entera' : 'Copia guardada y comprobada'}: ${resumen(leida.cuando, d.contenidos.size)}. Antes de sacar el pincho, expúlsalo. ${peros}`, !peros);
 }));
 
 $('comprobarCopia').addEventListener('click', () => $('archivoComprobar').click());
@@ -57,8 +58,8 @@ $('archivoComprobar').addEventListener('change', (ev) => {
   if (f) conBoton($('comprobarCopia'), async (mio, dice) => {
     const c = await leerCopia(f), m = mio.llaveDe(c.llave.familia);
     if (!m) { dice('Esta copia se cerró con otra contraseña que este aparato no conoce. Aquí no la puedo comprobar'); return; }
-    const d = await abrirCopia(c, m.maestra); await apuntarCopia(mio, c, d.contenidos.size);
-    dice(`La copia está bien: ${resumen(c.cuando, d.contenidos.size)}.${m.vieja ? ' Se abre con la contraseña de antes, no con la de ahora.' : ''}${d.danadas ? ` Al hacerla había ${d.danadas} caja(s) dañada(s) que no entraron.` : ''}`, !m.vieja && !d.danadas);
+    const d = await abrirCopia(c, m.maestra); await apuntarCopia(mio, c, d);
+    dice(`${d.danadas ? 'La copia se puede abrir, pero no está entera' : 'La copia está bien'}: ${resumen(c.cuando, d.contenidos.size)}.${m.vieja ? ' Se abre con la contraseña de antes, no con la de ahora.' : ''}${d.danadas ? ` Al hacerla había ${d.danadas} caja(s) dañada(s) que no entraron.` : ''}`, !m.vieja && !d.danadas);
   });
 });
 
@@ -72,10 +73,10 @@ $('sacarExcel').addEventListener('click', (ev) => conBoton(ev.target, async (mio
 
 // ---- Los archivos originales. Van solos a Drive, cerrados, desde el ordenador donde está la carpeta. No se pide nada.
 const MIOS = 'copiaOriginales', CADA = 20 * 36e5, DRIVE = { paquetes: () => puerta.paquetes(), bajar: (id) => puerta.bajarPaquete(id), subir: (...x) => puerta.subirPaquete(...x) };
-let copiando = null;
+let copiando = null, enMarcha = false;
 const mirarMios = async () => { const t = await almacen.leerAjuste(MIOS); if (ctx) pintarMios(t); };
 function pintarMios(t) {
-  const { texto, mal } = diceMios(t, Date.now()); $('diceMios').textContent = texto; $('diceMios').classList.toggle('duda', mal); $('diceMios').hidden = !texto;
+  const { texto, mal } = diceMios(t, Date.now(), enMarcha); $('diceMios').textContent = texto; $('diceMios').classList.toggle('duda', mal); $('diceMios').hidden = !texto;
   const x = $('resumenCopia'); if (mal && !x.textContent) x.textContent = 'mira esto'; else if (!mal && x.textContent === 'mira esto') x.textContent = '';
   $('sitioRecuperar').hidden = !('showDirectoryPicker' in window && puerta.subeTickets());
 }
@@ -85,11 +86,12 @@ async function unaCopia() {
   const sigue = () => ctx?.familia === llave.familia, apunta = async (sabe) => { t.sabe = sabe; if (sigue()) await almacen.guardarAjuste(MIOS, t); };
   try {
     const hay = await deCarpeta(c); if (t.sello === hay.sello && t.familia === llave.familia && !t.faltan?.length && Date.now() - t.cuando < CADA) return;
+    if (sigue()) { enMarcha = true; pintarMios(t); }
     const lista = await hay.lista(), diarios = lista.filter((a) => a.indice).length;
     const r = await copiar({ hay: lista, con: mio.con(), llaveDe: mio.llaveDe, drive: DRIVE, sabe: t.sabe, apunta, sigue }); if (!r) return;
     if (!hay.entera || diarios < (t.diarios ?? 0)) throw new Error('la carpeta de cada día no está entera'); // lo que había se ha copiado, pero no se da por comprobado
     Object.assign(t, { diarios, sello: hay.sello, familia: llave.familia, cuando: Date.now(), total: r.total - r.faltan.length, faltan: r.faltan, desde: null }); await apunta(t.sabe ?? {});
-  } catch (e) { console.error(e); t.desde ??= Date.now(); await apunta(t.sabe ?? {}); }
+  } catch (e) { console.error(e); t.desde ??= Date.now(); await apunta(t.sabe ?? {}); } finally { enMarcha = false; }
   await mirarMios();
 }
 // Una copia a la vez, sin hacer esperar a nadie.

@@ -1,5 +1,6 @@
 // Quién apunta. En un aparato que es de una persona no se pregunta; en uno compartido se elige con un toque.
 // Los tres formularios que lo piden (caja, ticket y datos a mano) van a la vez.
+import { traer } from './pantallas.js';
 import { el, boton } from './apuntar.js';
 import { mismo } from './personas.js';
 
@@ -28,14 +29,14 @@ function dibujar() {
 }
 export function ponQuien(n) { otra = Boolean(ctx?.persona) && Boolean(n) && mismo(n) !== mismo(ctx.persona); escribe = Boolean(n) && !ctx?.nombres.some((x) => mismo(x) === mismo(n)); pon(otra || !ctx?.persona ? n : ctx.persona); if (ctx) dibujar(); }
 // Falta decir quién: lleva a donde se dice.
-export function pedirQuien(id) { const c = $(id).closest('.quien'); c.scrollIntoView({ block: 'center' }); (c.querySelector('.nombres button') ?? $(id)).focus({ preventScroll: true }); }
+export function pedirQuien(id) { const c = $(id).closest('.quien'); traer(c, 'center'); (c.querySelector('.nombres button') ?? $(id)).focus({ preventScroll: true }); }
 // Ya está guardado: el aparato vuelve a ser de su dueño.
 export function quienHecho() { escribe = false; puesto = Date.now(); if (otra) { otra = false; pon(ctx?.persona ?? ''); } if (ctx) dibujar(); }
 // ---- ¿De quién es este aparato? Se pregunta una vez y se cambia cuando se quiera.
 const decir = async (persona) => { preguntando = false; otra = escribe = false; pon(persona); dicho = persona ? `Hecho. Este aparato es de ${persona}: ya no te pregunto quién apunta.` : 'Hecho. Como lo usáis varios, al apuntar se elige el nombre con un toque.'; await ctx.guardar(persona); };
 function tarjeta() {
   const c = $('persona'), si = ctx.verdad && (preguntando || ctx.persona === undefined); c.hidden = !si && !dicho; if (c.hidden) return;
-  if (!si) { $('filasPersona').replaceChildren(el('p', '', dicho), el('p', 'nota', 'Se cambia abajo, en «Aparatos y contraseña».'), boton('Vale', () => { dicho = ''; tarjeta(); })); return; }
+  if (!si) { $('filasPersona').replaceChildren(el('p', '', dicho), el('p', 'nota', 'Se cambia en «Más», en «Aparatos y contraseña».'), boton('Vale', () => { dicho = ''; tarjeta(); })); return; }
   if ($('otraPersona') === document.activeElement || $('otraPersona')?.value) return; // se está escribiendo
   const bs = el('div', 'botones'), f = el('form', 'dentro'), l = el('label', '', ctx.nombres.length ? 'Otro nombre' : 'Tu nombre'), i = el('input'), ok = el('button', 'suave', 'Es mío'), falta = el('p', 'aviso'); falta.setAttribute('role', 'status');
   bs.append(...ctx.nombres.map((n) => boton(`De ${n}`, () => decir(n))), boton('Lo usamos varios', () => decir('')));
@@ -46,6 +47,6 @@ function tarjeta() {
 // Al arrancar, una vez. Aparte, porque hay pruebas que cargan esta pieza sin la pantalla.
 export function prepararQuien() {
   for (const id of IDS) $(id).addEventListener('input', () => { if (ctx?.nombres.length) escribe = true; pon($(id).value, id); });
-  $('cambiarPersona').addEventListener('click', () => { if (!ctx) return; preguntando = true; dicho = ''; tarjeta(); $('persona').scrollIntoView({ block: 'center' }); });
+  $('cambiarPersona').addEventListener('click', () => { if (!ctx) return; preguntando = true; dicho = ''; tarjeta(); traer($('persona'), 'center'); });
 }
 export function olvidarQuien() { ctx = null; otra = escribe = preguntando = false; dicho = ''; pon(''); $('filasPersona').replaceChildren(); $('persona').hidden = true; for (const id of IDS) $(id).closest('.quien').querySelector('.nombres').replaceChildren(); }

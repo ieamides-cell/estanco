@@ -1,10 +1,10 @@
 // Los archivos de cada mañana: reconocerlos por dentro, apartar repetidos, llevarlos a la cuenta y decir cuáles faltan.
 // El nombre del archivo no decide nada. De cada uno se guardan solo las cifras que hacen falta.
 import { euros, dia, sumarDias, diasEntre, corta } from './dinero.js';
-import { claveRecibo, claveConcepto, festivo } from './mano.js';
+import { claveRecibo, nombreRecibo, claveVisto, claveConcepto, conNumero, sinNumero, festivo } from './mano.js';
 import { calendarioDe } from './calendario.js';
 import { empieza, excel, paginasPdf, enColumnas, csv } from './leer.js';
-import { claseBanco, apuntesNuevos } from './movimientos.js';
+import { claseBanco, apuntesNuevos, apuntesDe } from './movimientos.js';
 import { esFactura, factura, esExistencias, existenciasMaquina } from './logista.js';
 
 const MAXIMO = 10_000_000;
@@ -66,6 +66,8 @@ function cierre(filas, turnos) {
 export const CLASES = { guardado: 'Guardado', cambio: 'Cambio para las máquinas', pago: 'Pago, compra, adelanto o devolución', bizum: 'Bizum' };
 const PALABRAS = { guardado: /\bguard/, cambio: /\bcambio/, pago: /\b(pag|compr|adelant|devol|factura|prestamo|repara|arregl|recibo|nomina)/, bizum: /\bbizum/ };
 // Dinero que entra en la caja sin ser venta (S13). Un préstamo se cuenta. El cambio que viene de casa o de otra caja, no: ya estaba contado.
+// De dónde salió lo que entra en el banco sin ser de ventas.
+export const ENTRO = { prestamo: 'Un préstamo', mia: 'De otra cuenta mía', otro: 'Otra cosa' };
 export const ENTRAN = { prestamo: 'Préstamo', cambio: 'Cambio que ya estaba contado' };
 const PALABRAS_ENTRAN = { prestamo: /\bprest(amo|ado|ada|an|a)\b/, cambio: /\bcambio/ };
 export function claseDe(concepto, entra = false) {
@@ -319,15 +321,91 @@ export function componer(base, lecturas, ahora) {
     if (!base.recuento || !i || f < dia(desdeCuando)) continue;
     const clave = `ingreso|${f}|${tipo}|${i}`, dicho = clases[clave], de = dicho ?? (tipo === 'cajero' && f > dia(desdeCuando) ? 'dentro' : null);
     ingresados.push({ dia: f, importe: i, clave, de, aMano: Boolean(dicho) });
-    if (!de && base.recuento.pagada && f === dia(base.recuento.pagada)) avisos.push(`El ${corta(f)}, el día que se pagó la saca, se ingresaron ${euros(i)} en el banco. Si fue antes del corte cero, di en «Ingresos en el banco» que no salió de lo contado`);
-    else if (!de) avisos.push(`El ${corta(f)} se ingresaron ${euros(i)} en efectivo en el banco. Di en «Ingresos en el banco» si salieron de la caja o del recuento: ahora pueden estar dos veces`);
-    else if (!dicho) avisos.push(`He quitado del efectivo ${euros(i)}, ingresados en el cajero el ${corta(f)}: ya están en el banco. Si no salieron de aquí, dilo en «Ingresos en el banco»`);
+    if (!de && base.recuento.pagada && f === dia(base.recuento.pagada)) avisos.push(`El ${corta(f)}, el día que se pagó la saca, se ingresaron ${euros(i)} en el banco. Si los sacaste antes de contar lo que quedaba, toca «No, ya está fuera» en «Ingresos en el banco»`);
+    else if (!de) avisos.push(`El ${corta(f)} se ingresaron ${euros(i)} en efectivo en el banco. Di en «Ingresos en el banco» si ese dinero sigue contado en el efectivo: puede estar dos veces`);
+    else if (!dicho) avisos.push(`He quitado del efectivo ${euros(i)}, ingresados en el cajero el ${corta(f)}: ya están en el banco. Si lo sacaste antes de contar, o no era del estanco, toca «No, ya está fuera» en «Ingresos en el banco»`);
+  }
+  // Dinero que entra en el banco y no es de ventas ni efectivo ingresado: ya está en el saldo y no cambia la cuenta. Se pregunta de dónde salió, porque un préstamo hay que devolverlo.
+  // Lo que pasa de una cuenta propia a otra, y lo que ya está apuntado a mano, no se pregunta. Si puede ser más de uno, sí: no se elige.
+  // Cada uno va por su cuenta y su número de movimiento: que lleguen más archivos no cambia lo que ya se ha dicho.
+  const bancosA = [...apuntesDe(lecturas)], pasa = (a, b) => Math.abs(diasEntre(a, b)), salio = bancosA.flatMap(([cta, xs]) => xs.filter((x) => x.importe < 0 && x.clase === 'transferencia').map((x) => ({ ...x, cta }))), dichos = (base.entradas ?? []).filter((e) => e.en === 'banco' && e.importe > 0 && !e.deCaja).map((e) => ({ dia: dia(e.cuando), importe: e.importe }));
+  const llegan = bancosA.flatMap(([cta, xs]) => xs.filter((x) => x.importe > 0 && ['transferencia', 'otro'].includes(x.clase) && base.recuento && x.dia >= dia(desdeCuando)).map((x) => ({ ...x, cta, clave: `entro|${x.dia}|${x.importe}|${cta}#${x.n}` })));
+  // Hasta la 56 se guardaba solo el puesto, y el puesto cambia. Vale si no hay otro con el que confundirlo; si lo hay, se vuelve a preguntar y se recuerda lo que se dijo.
+  for (const xs of Map.groupBy(llegan, (x) => `entro|${x.dia}|${x.importe}|`)) {
+    const [k, son] = xs, antes = Object.entries(clases).filter(([q]) => q.startsWith(k) && /^\d+$/.test(q.slice(k.length))), claro = antes.length === son.length && new Set(antes.map(([, x]) => x)).size === 1 && antes.every(([q]) => Number(q.slice(k.length)) <= son.length);
+    for (const x of son) { x.de = clases[x.clave] ?? (claro ? antes[0][1] : null); if (!x.de && antes.length) x.antes = [...new Set(antes.map(([, q]) => q))]; }
+  }
+  const mias = casan(llegan.filter((x) => x.clase === 'transferencia' && (!x.de || x.de === 'mia')), salio, (x, y) => y.cta !== x.cta && y.importe === -x.importe && pasa(y.dia, x.dia) <= 3, true), apuntadas = casan(llegan.filter((x) => x.de !== 'mia' && !mias.has(x)), dichos, (x, y) => y.importe === x.importe && pasa(y.dia, x.dia) <= 4), entraron = [];
+  for (const x of llegan) {
+    if (!x.de && !x.antes && (mias.has(x) || apuntadas.has(x))) continue;
+    const otros = llegan.filter((y) => y.dia === x.dia && y.importe === x.importe).length > 1; entraron.push({ dia: x.dia, importe: x.importe, clave: x.clave, de: x.de, ...(otros ? { cuenta: x.cta.slice(-4) } : {}), ...(x.antes ? { antes: x.antes } : {}) });
+    if (!x.de) avisos.push(`El ${corta(x.dia)} entraron ${euros(x.importe)} en el banco que no son de ventas. Di en «Dinero que ha entrado en el banco» de dónde salieron: si es un préstamo, hay que devolverlo${x.antes ? `. Ya se contestó${x.antes.includes('prestamo') ? ', y uno era un préstamo' : ''}, pero hay más de uno igual y no sé cuál era` : ''}`);
   }
   // Un recibo pendiente completado a mano (fecha y con qué se paga) deja de salir sin fecha.
-  const cuantos = {}, puestos = new Set((base.pagos ?? []).map((p) => p.recibo).filter(Boolean)), enBanco = new Set();
-  const recibos = de('pendientes').flatMap((l) => l.datos.recibos).map((r) => { const k = `${r.dia} ${r.importe}`; cuantos[k] = (cuantos[k] ?? 0) + 1; return { texto: `Recibo pendiente en el banco desde el ${corta(r.dia)}`, importe: r.importe, vence: null, recibo: claveRecibo({ ...r, n: cuantos[k] }), ...(r.texto ? { banco: r.texto } : {}) }; });
-  for (const r of recibos) enBanco.add(r.recibo);
-  if (de('pendientes').length) for (const p of base.pagos ?? []) if (p.recibo && !p.pagado && !enBanco.has(p.recibo)) avisos.push(`${p.texto}: ya no sale entre los recibos pendientes del banco. Mira si está pagado`);
+  // Va por su nombre. Con la 56 se guardaba solo el puesto en la lista, y el puesto cambia: los de entonces se preguntan (`dudosos`).
+  // Al decirlo, el pago no cambia de clave: se le apunta el nombre (`es`). Así, dos aparatos que contestan sin verse no pierden un pago ni hacen dos de uno.
+  const enLista = de('pendientes').flatMap((l) => l.datos.recibos), mismo = (a, b) => a.dia === b.dia && a.importe === b.importe && (a.texto ?? '') === (b.texto ?? '');
+  const recibos = enLista.map((r, i) => { const n = enLista.slice(0, i + 1).filter((q) => mismo(q, r)).length; return { texto: `Recibo pendiente en el banco desde el ${corta(r.dia)}`, importe: r.importe, vence: null, recibo: claveRecibo({ ...r, n }), visto: claveVisto({ ...r, n }), iguales: enLista.filter((q) => mismo(q, r)).length, sitio: `${r.dia} ${r.importe}`, ...(r.texto ? { banco: r.texto } : {}) }; });
+  // Con cuáles de la lista se puede confundir por su clave: uno sin nombre, con los que lo tienen; y «AGUA SUR» con «AGUA|SUR», que antes se guardaban igual.
+  // Al completarlo o darlo por pagado se guarda que no es ninguno de esos, y ya no hay que preguntarlo.
+  const sinRaya = (t) => t.replaceAll('|', ' '), seConfunde = (n, r) => Boolean(r.banco?.includes('|')) && !n.includes('|') && sinRaya(r.banco) === n;
+  for (const r of recibos) { const xs = [...new Set(recibos.filter((q) => q.banco && q.sitio === r.sitio && (r.banco ? seConfunde(r.banco, q) : true)).map((q) => q.banco))]; if (xs.length) r.noEs = xs; }
+  const sitio = (p) => p.recibo.match(/^pago\|recibo (\S+ \S+) /)?.[1], nombre = (p) => p.es || nombreRecibo(p.recibo), completados = [...(base.pagos ?? []), ...(base.pagadosYa ?? [])].filter((p) => p.recibo).sort((a, b) => a.recibo.localeCompare(b.recibo)), suyo = new Map(), tomados = new Map();
+  const toma = (p, r) => { if (r) { suyo.set(p.recibo, r); tomados.set(r, p); } };
+  // De varios iguales, si ya no son los mismos no se sabe si el que queda es el que se dijo pagado: vuelve a salir.
+  const cambio = (p, r) => p.pagado === 'ya' && r && r.iguales !== (p.iguales ?? 1), libre = (p, r) => !tomados.has(r) && r.sitio === sitio(p) && !cambio(p, r), cierto = (p) => conNumero(p.recibo), deLa56 = (p) => !cierto(p) && !nombreRecibo(p.recibo);
+  // Primero, los que llevan número: no hay duda de cuál son. Después, si ya se ha dicho cuál es, manda el nombre: el puesto que tuvo puede ser ahora el de otro.
+  for (const seguro of [true, false]) for (const p of completados) if (cierto(p) === seguro) toma(p, recibos.find((r) => r.recibo === sinNumero(p.recibo) && libre(p, r) && (!p.es || p.es === r.banco)));
+  for (const p of completados) if (p.es && !suyo.has(p.recibo)) toma(p, recibos.find((r) => libre(p, r) && nombreRecibo(r.recibo) === p.es));
+  // Uno de la 56 que no es ninguno de los que tienen nombre es el que sale sin él, aunque su puesto en la lista haya cambiado.
+  for (const p of completados) if (deLa56(p) && !p.es && !suyo.has(p.recibo) && (!p.pagado || p.noSon?.length) && !recibos.some((r) => r.banco && libre(p, r) && !(p.noSon ?? []).includes(r.banco))) toma(p, recibos.find((r) => !r.banco && libre(p, r)));
+  // Un recibo libre no puede llevar la clave de otro ya completado: no saldría en «Otros pagos», y al guardarlo se perdería el primero.
+  const claves = new Set(completados.map((p) => p.recibo));
+  for (const r of recibos) if (!tomados.has(r) && claves.has(r.recibo)) { const k = r.banco ? r.recibo : `${r.recibo}|`; let i = 2; while (claves.has(`${k}|${i}`)) i += 1; r.recibo = `${k}|${i}`; }
+  // De varios iguales en todo, si ya no son los mismos no se sabe cuál queda.
+  for (const p of completados) { const r = !p.pagado && p.iguales && suyo.get(p.recibo); if (r && r.iguales !== p.iguales) avisos.push(`${p.texto}: en el banco había ${p.iguales} recibos iguales y ahora hay ${r.iguales}. Mira si este es el que sigue pendiente`); }
+  // El banco puede seguir enseñando uno que ya está pagado: si una persona lo dice, deja de salir como pendiente. No restaba, así que la cuenta no cambia.
+  // Si había varios iguales y ya no son los mismos, no se sabe cuál queda: vuelve a salir y se pregunta otra vez.
+  const visto = (r) => base.dadosPorPagados?.[r.visto] === r.iguales && !(r.banco && r.noEs && !base.dadosExactos?.includes(r.visto)), vistos = recibos.filter((r) => visto(r) && !tomados.has(r));
+  // Dos apuntes del mismo día e importe pueden ser el mismo recibo, completado en dos aparatos. Son distintos solo si consta: se ha dicho (`distinto`), uno niega el nombre del otro (`noSon`),
+  // tienen nombres distintos, o el banco enseñaba tantos iguales. En lo demás restan todos y la duda queda apuntada: que uno tenga nombre, o que haya otro libre, no dice nada del otro.
+  // Si esos pagos restan o no lo sabe la cuenta, con la hora del banco o la de la caja: `calcular` la hace valer.
+  const dudasDePagos = [], dudosos = {}, losDeEseDia = {}, enDuda = new Set(), seNiegan = (p, q) => (p.distinto ?? []).includes(q.recibo) || Boolean(nombre(q) && (p.noSon ?? []).includes(nombre(q)));
+  // Los que el banco enseña sin texto: son dos si están los dos en la lista, o si al completarlos se guardó que había varios iguales.
+  const comoSeLlama = (p) => nombre(p) || (p.iguales > 1 || cierto(p) ? ' ' : ''), tocayos = (p) => completados.filter((q) => sitio(q) === sitio(p) && comoSeLlama(q) === comoSeLlama(p));
+  const sonDos = (p, q) => { const a = comoSeLlama(p), b = comoSeLlama(q); if (seNiegan(p, q) || seNiegan(q, p) || (!nombre(p) && !nombre(q) && suyo.has(p.recibo) && suyo.has(q.recibo))) return true; if (!a || !b) return false; const xs = tocayos(p); return a !== b || xs.length <= Math.max(...xs.map((x) => x.iguales ?? 1)); };
+  const con = new Map(completados.map((p) => [p, completados.filter((q) => q !== p && sitio(q) === sitio(p) && !sonDos(p, q))])), vistosYa = new Set();
+  for (const p of completados) {
+    if (vistosYa.has(p) || !con.get(p).length) continue;
+    const grupo = [p]; vistosYa.add(p); for (const q of grupo) for (const x of con.get(q)) if (!vistosYa.has(x)) { vistosYa.add(x); grupo.push(x); }
+    const cuales = grupo.map((x) => x.texto).join(' y '), nombres = [...new Set(grupo.map(nombre).filter(Boolean))];
+    dudasDePagos.push({ de: grupo.map((x) => x.recibo), aviso: `${cuales}: pueden ser el mismo recibo del banco${nombres.length ? `, «${nombres.join('» o «')}»` : ''}`, arreglo: 'Si es el mismo, quita en «Otros pagos» el que sobre. Si no, di allí que son distintos', duda: `Si ${cuales} son el mismo recibo` });
+  }
+  // Dado por pagado en un aparato y completado en otro: no se elige. `dichoDe`: la clave de lo dicho, para que al decidir no vuelva a salir.
+  const dichoDe = {}, sitioDicho = (k) => k.match(/^visto\|recibo (\S+ \S+) /)?.[1];
+  for (const p of completados) {
+    const r = suyo.get(p.recibo), de57 = (nombreRecibo(p.recibo) || cierto(p)) && !p.es, k = (base.dichosPagados ?? []).find((q) => q === (r ? r.visto : de57 ? `${sinNumero(p.recibo).replace(/^pago/, 'visto')}${nombreRecibo(p.recibo) ? '' : '|'}` : null) || (!r && !de57 && sitioDicho(q) === sitio(p) && (p.es ? nombreRecibo(q) === p.es : !(p.noSon ?? []).includes(nombreRecibo(q)) && !recibos.some((x) => x.visto === q))));
+    if (!k) continue; dichoDe[p.recibo] = k;
+    if (!p.pagado) dudasDePagos.push({ de: [p.recibo], aviso: `${p.texto}: en un sitio se ha dicho que ya está pagado y en otro, que hay que pagarlo`, arreglo: 'Di en «Otros pagos» cuál vale', duda: `Si ${p.texto} ya está pagado` });
+  }
+  // Lo completado con la 56 resta una vez, como estaba. Los del banco que pueden ser ese no se ofrecen para completar: se restaría dos veces.
+  for (const p of completados) {
+    const otros = con.get(p), vieja = deLa56(p), mio = suyo.get(p.recibo), n = nombre(p);
+    // Que el puesto coincida con el de uno sin nombre no prueba que sea ese: también puede ser uno de los que lo tienen.
+    const puede = (r) => (vieja && (otros.length || !p.es) ? true : !cierto(p) && !(p.es && mio) && seConfunde(n, r)), libres = recibos.filter((r) => r.banco && r.sitio === sitio(p) && !tomados.has(r) && !(p.pagado && visto(r)) && !(p.noSon ?? []).includes(r.banco) && puede(r)), xs = libres.length && mio?.banco && !p.es ? [mio, ...libres] : libres, mudos = vieja && !p.es && !mio && xs.length ? recibos.filter((r) => !r.banco && libre(p, r)) : [];
+    if (!xs.length && !otros.length) continue;
+    const ya = [...new Set(otros.map(nombre).filter(Boolean))];
+    losDeEseDia[p.recibo] = { todos: vieja || xs.length ? [...new Set([...xs.map((r) => nombreRecibo(r.recibo)), ...ya])] : [], ya, con: otros.map((q) => q.recibo), ...((mio && !mio.banco) || mudos.length ? { mudo: true } : {}) };
+    dudosos[p.recibo] = xs; for (const r of [...xs, ...mudos]) enDuda.add(r);
+    if (!p.pagado && libres.some(visto)) dudasDePagos.push({ de: [p.recibo], aviso: `${p.texto}: puede ser un recibo del banco que ya se ha dado por pagado`, arreglo: 'Di en «Otros pagos» cuál es', duda: `Si ${p.texto} ya está pagado` });
+    if (otros.length) continue;
+    avisos.push(`${p.texto}${p.importe == null ? '' : `, de ${euros(p.importe)}`}: ${p.sinDecir ? 'en dos aparatos se ha dicho que es un recibo distinto' : 'se completó con la versión de antes, que no guardaba el nombre del banco'}. Di cuál es en «Otros pagos»: ${xs.map((r) => `«${r.banco}»`).join(' o ')}. ${p.pagado ? 'Está como pagado' : 'Lo cuento una vez'}, y ${xs.length > 1 ? 'los otros no los resto' : 'si es otro, ese no lo resto'} hasta que lo digas`);
+    if (p.sinDecir) dudasDePagos.push({ de: [p.recibo], duda: `Qué recibo del banco es ${p.texto}` });
+  }
+  if (de('pendientes').length) for (const p of completados) if (!p.pagado && !dudosos[p.recibo] && !suyo.has(p.recibo)) avisos.push(`${p.texto}: ya no sale entre los recibos pendientes del banco. Mira si está pagado`);
+  // Los dados por pagados al decidir: si el banco los sigue enseñando, se pueden ver y cambiar.
+  const yaEnLista = completados.filter((p) => p.pagado === 'ya' && suyo.has(p.recibo)).map((p) => p.recibo);
+  const recibosDelBanco = [...new Set(recibos.filter((r) => !tomados.get(r)?.pagado && (tomados.has(r) || !visto(r))).map((r) => r.importe))];
   // Una recogida prevista a mano deja de estarlo cuando llega la de verdad de ese día.
   // Y una apuntada a mano: manda el archivo, y si no dicen lo mismo se avisa.
   const deEseDia = (p) => [...hechas.values()].filter((r) => (p.junta || r.maquina === p.maquina) && dia(r.cuando) === dia(p.cuando)), previstas = (base.recogidas ?? []).filter((p) => !deEseDia(p).length);
@@ -341,7 +419,21 @@ export function componer(base, lecturas, ahora) {
     if (!son.length && de('recogidas').some((l) => l.cuando > p.cuando && l.clave.split('|')[2] >= dia(p.cuando))) avisos.push(`${nota} y el archivo de recaudaciones de después no lo trae. Mira si está bien`);
   }
   return { ...base, ahora, desde: desdeCuando, turnos, avisos, movs, ingresados, huchas: val?.datos.huchas.map((h) => ({ ...h, cuando: val.cuando })), bancos: bancos.length ? bancos : undefined, bizum, bizums: bizums.filter((x) => x.dia >= dia(desdeCuando)),
-    recogidas: [...previstas, ...hechas.values()], pagos: [...pagos.map((p) => { const r = p.recibo && recibos.find((x) => x.recibo === p.recibo); return r?.banco ? { ...p, banco: r.banco } : p; }), ...recibos.filter((r) => !puestos.has(r.recibo))] };
+    recogidas: [...previstas, ...hechas.values()], pagos: [...pagos.map((p) => { const r = p.recibo && suyo.get(p.recibo); return r?.banco ? { ...p, banco: r.banco } : p; }), ...recibos.filter((r) => !tomados.has(r) && !visto(r) && !enDuda.has(r)).map(({ sitio: _, ...r }) => r)], vistos, ...(Object.keys(dudosos).length ? { dudosos, losDeEseDia } : {}), ...(recibosDelBanco.length ? { recibosDelBanco } : {}), ...(dudasDePagos.length ? { dudasDePagos } : {}), ...(Object.keys(dichoDe).length ? { dichoDe } : {}), ...(yaEnLista.length ? { yaEnLista } : {}), entraron };
+}
+// Qué entradas tienen cada una su pareja sin que sobre ninguna. Si en un grupo hay más entradas que parejas, no se sabe cuáles son y no se da ninguna.
+// `unica`: tampoco si se pueden emparejar de más de una forma.
+function casan(xs, ys, vale, unica = false) {
+  const bien = new Set(), vistas = new Set();
+  for (const x0 of xs) {
+    if (vistas.has(x0)) continue;
+    const grupo = [x0], suyas = new Set(); vistas.add(x0);
+    for (const x of grupo) for (const y of ys) if (!suyas.has(y) && vale(x, y)) { suyas.add(y); for (const z of xs) if (!vistas.has(z) && vale(z, y)) { vistas.add(z); grupo.push(z); } }
+    // `sin`: una pareja que se prohíbe, para ver si hay otra forma.
+    const empareja = (sin) => { const de = new Map(), busca = (x, ya) => { for (const y of suyas) if (vale(x, y) && !ya.has(y) && !(sin && sin[0] === y && sin[1] === x)) { ya.add(y); if (!de.has(y) || busca(de.get(y), ya)) { de.set(y, x); return true; } } return false; }; return grupo.every((x) => busca(x, new Set())) ? [...de] : null; };
+    const una = empareja(); if (una && !(unica && una.some((par) => empareja(par)))) for (const x of grupo) bien.add(x);
+  }
+  return bien;
 }
 
 // Qué falta de los de cada mañana. `cuenta`: cambian la cuenta de la saca. `resto`: no la cambian.

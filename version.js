@@ -1,7 +1,7 @@
 // Qué versión del programa lleva cada aparato. Uno con la vieja no entiende lo apuntado con la nueva y puede enseñar otra cifra.
 import { el, boton } from './apuntar.js';
 
-export const PROGRAMA = 56; // el mismo número que en sw.js: publicar.py y las pruebas lo comprueban
+export const PROGRAMA = 57; // el mismo número que en sw.js: publicar.py y las pruebas lo comprueban
 const DIAS = 14; // de un aparato que lleva más sin usarse no se avisa en el inicio: solo sale en la lista de aparatos
 const CON_BOTON = 49; // desde esta, un aparato atrasado se pone al día con el botón «Actualizar»
 const $ = (id) => document.getElementById(id), espera = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -15,20 +15,28 @@ export function atrasados(cajas, yo, fuera, ahora) {
 
 let hayNueva = false, ultima = null, mirado = Date.now(), poniendo = false, avisado = false, fallo = '';
 const tocados = new Set(); // casillas en las que se ha escrito: al actualizar se perdería lo que no esté guardado
-const aMedias = () => [...tocados].some((i) => i.isConnected && i.offsetParent && i.value && !['date', 'time', 'checkbox', 'radio'].includes(i.type));
+const estado = (i) => (['checkbox', 'radio'].includes(i.type) ? String(i.checked) : i.value), inicio = new WeakMap(); // cómo estaba cada casilla antes de tocarla
+const alTocar = (e) => { const i = e.target; if (i.matches?.('input, textarea, select') && !tocados.has(i)) inicio.set(i, estado(i)); };
+// Cambiada es que no está como al empezar: si se vuelve a poner lo de antes, no hay nada que perder. En las casillas fijas, una vacía es que ya se ha guardado.
+const cambiada = (i) => (i.deInicio !== undefined ? estado(i) !== i.deInicio : Boolean(i.value) && estado(i) !== (inicio.get(i) ?? (['checkbox', 'radio'].includes(i.type) ? String(i.defaultChecked) : '')));
+// Lo escrito en otra pantalla de la aplicación también cuenta: no está a la vista, pero sigue ahí. Las pruebas del plan y de «¿Y si…?» no: no se guardan en ningún sitio. Elegir el turno de una caja sin escribir nada, tampoco (`data-elige`).
+const aMedias = () => [...tocados].some((i) => i.isConnected && !i.closest('[hidden], #ensayo, #plan, [data-elige]') && cambiada(i));
 
 export function pintarVersion(x) {
   ultima = x; if (!x) { avisado = false; fallo = ''; tocados.clear(); }
   const { yo, otros } = x ? atrasados(x.cajas, x.yo, x.fuera, new Date().toISOString()) : { yo: false, otros: [] }, mia = Boolean(x) && (yo || hayNueva);
   $('version').hidden = !mia && !otros.length; const sitio = $('filasVersion');
   if (mia) {
-    const perder = avisado && aMedias(), aviso = el('p', 'aviso', perder ? 'Tienes algo escrito sin guardar. Guárdalo antes, o se pierde.' : fallo); aviso.setAttribute('role', 'status');
-    sitio.replaceChildren(el('h2', null, 'Hay una actualización pendiente'), el('p', 'nota', `${yo ? 'Otro aparato ya la lleva. Hasta que actualices aquí, esta cifra puede no ser la buena. ' : ''}Tarda unos segundos: la aplicación se cierra y se abre sola. Después, pon tu contraseña.`),
-      boton(perder ? 'Actualizar de todas formas' : 'Actualizar', actualizar, 'principal'), ...(aviso.textContent ? [aviso] : []));
+    // Un solo botón: el de arriba también la pone. Aquí solo sale si arriba no lo hay o si hay que decidir.
+    const perder = avisado && aMedias(), aviso = el('p', 'aviso', perder ? 'Tienes algo escrito sin guardar. Guárdalo antes, o se pierde.' : fallo); aviso.setAttribute('role', 'status'); const aqui = perder || ($('actualizar')?.hidden ?? true);
+    sitio.replaceChildren(el('h2', null, 'Hay una actualización pendiente'), el('p', 'nota', `${yo ? 'Otro aparato ya la lleva. Hasta que actualices aquí, esta cifra puede no ser la buena. ' : ''}${aqui ? '' : 'Toca «Actualizar», arriba. '}Tarda unos segundos: la aplicación se cierra y se abre sola. Después, pon tu contraseña.`),
+      ...(aqui ? [boton(perder ? 'Actualizar de todas formas' : 'Actualizar', () => actualizar(perder), 'principal')] : []), ...(aviso.textContent ? [aviso] : []));
   } else if (otros.length) { const n = otros.map((c) => c.nombre || 'un aparato sin nombre').join(' y '), uno = otros.length === 1; sitio.replaceChildren(el('h2', null, uno ? 'Un aparato lleva la versión vieja' : `${otros.length} aparatos llevan la versión vieja`),
     el('p', null, `${n[0].toUpperCase()}${n.slice(1)}. Ahí la cifra puede ser otra: la buena es esta.`), el('p', 'nota', `${uno ? 'Abre ahí la aplicación' : 'Abre la aplicación en cada uno'}, con internet, y pon la contraseña. ${otros.every((c) => c.programa >= CON_BOTON) ? 'Cuando salga «Hay una actualización pendiente», toca «Actualizar».' : 'Espera un momento, ciérrala del todo y vuelve a abrirla.'}`)); }
   else sitio.replaceChildren();
 }
+
+export const repintarVersion = () => { if (ultima) pintarVersion(ultima); };
 
 // Tapa la pantalla entera mientras se actualiza: no se puede tocar nada de debajo. Sin texto, la quita.
 export function tapar(texto) {
@@ -50,8 +58,9 @@ export async function traer(reg, llega, { tope = 90000, paso = 300 } = {}) {
   for (let t = 0; t < tope; t += paso) { if (llega()) return 'lista'; if (viene.state === 'redundant') return 'sin'; await espera(paso); }
   return 'sin';
 }
-async function actualizar() {
-  if (poniendo) return; if (!avisado && aMedias()) { avisado = true; pintarVersion(ultima); return; }
+// Lo escrito sin guardar solo se pierde si se toca «Actualizar de todas formas» (`perder`). El botón de arriba, las veces que se toque, solo avisa.
+export async function actualizar(perder = false) {
+  if (poniendo) return; if (!perder && aMedias()) { avisado = true; pintarVersion(ultima); return; }
   poniendo = true; fallo = ''; tapar('Descargando la nueva…');
   let r = 'sin'; try { [r] = await Promise.all([traer(await navigator.serviceWorker.getRegistration(), () => hayNueva), espera(1200)]); } catch { /* se dice abajo */ }
   if (r === 'lista') { tapar('Ya está. Ahora se abre sola.'); await espera(900); return volver(); }
@@ -68,13 +77,14 @@ const volver = () => { try { sessionStorage.setItem('actualizada', PROGRAMA); } 
 export function vigilarVersion(libre) {
   const antes = sessionStorage.getItem('actualizada'); sessionStorage.removeItem('actualizada');
   if (antes && PROGRAMA > Number(antes)) { $('actualizada').textContent = 'Actualizada. Ya puedes poner tu contraseña.'; $('formAbrir').addEventListener('submit', () => { $('actualizada').textContent = ''; }, { once: true }); }
-  document.addEventListener('input', (e) => { if (e.target.matches?.('input, textarea')) tocados.add(e.target); });
+  document.addEventListener('input', (e) => { if (e.target.matches?.('input, textarea, select')) tocados.add(e.target); });
+  for (const q of ['focusin', 'pointerdown']) document.addEventListener(q, alTocar, true);
   const sw = navigator.serviceWorker; if (!sw) return;
   let habia = Boolean(sw.controller);
   sw.addEventListener('controllerchange', () => {
     if (!habia) { habia = true; return; } // la primera vez que se instala no hay nada que cambiar
     hayNueva = true; if (poniendo) return;
-    if (libre() && ![...document.querySelectorAll('input, textarea')].some((i) => i.offsetParent && (i.type === 'file' ? i.files.length : !['checkbox', 'radio'].includes(i.type) && i.value))) volver();
+    if (libre() && ![...document.querySelectorAll('input, textarea')].some((i) => !i.closest('[hidden]') && (i.type === 'file' ? i.files.length : !['checkbox', 'radio'].includes(i.type) && i.value))) volver();
     else if (ultima) pintarVersion(ultima);
   });
   // Puede quedarse abierta días: se mira si hay otra al volver a ella y cada media hora.

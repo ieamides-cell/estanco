@@ -84,13 +84,23 @@ export function calcular(d, apuntes = []) {
   // Con dos bancos mirados en momentos distintos no se sabe si lo de en medio ya está en el saldo: lo que sale se quita y lo que entra no se suma (S22).
   const bancoNuevo = bancos.map((b) => b.cuando).sort().at(-1) ?? '', entreBancos = (t) => t > foto('banco') && t <= bancoNuevo;
   const enDuda = (texto, importe, t) => avisos.push(`${texto}, ${euros(Math.abs(importe))}, el ${corta(t)}: los saldos de los bancos son de momentos distintos y puede estar ya en uno. ${importe < 0 ? 'Lo resto por prudencia' : 'No lo sumo'}. Se arregla con los movimientos de los dos bancos bajados a la vez`);
+  const restan = new Set(), luego = new Set(), porAclarar = new Set();
+  const resta = (p) => Boolean(p) && p.con !== 'aparte' && (p.pagado ? p.pagado > foto(p.de, p) : Boolean(p.vence) && dia(p.vence) <= pago);
   for (const p of d.pagos || []) {
+    // Dos aparatos han puesto cosas distintas: si con alguna resta de esta saca, la cuenta no se da por buena. Si no resta con ninguna, no la para.
+    if (p.variantes) {
+      const si = p.variantes.filter(resta); (si.length ? restan : luego).add(p.recibo);
+      if (!si.length) { pon('aparte', p.texto, null, 'hay dos datos distintos: de esta saca no resta con ninguno'); continue; }
+      incompleta.push(p.texto); pon('antes', p.texto, null, 'hay dos datos distintos', { dia: si.map((q) => dia(q.vence ?? q.pagado)).sort()[0] }); continue;
+    }
     if (p.pagado) {
       if (p.con === 'aparte' || p.pagado <= foto(p.de, p)) continue;
+      restan.add(p.recibo);
       if (p.importe == null) incompleta.push(p.texto); else if (p.de === 'banco' && entreBancos(p.pagado)) enDuda(p.texto, -p.importe, p.pagado);
       pon('hay', `Pagado: ${p.texto}`, p.importe == null ? null : -p.importe, `pagado el ${corta(p.pagado)}`, { extra: p.de === 'banco', sitio: p.de === 'banco' ? 'banco' : p.sitio });
       continue;
     }
+    if (p.con !== 'aparte') (p.vence && dia(p.vence) <= pago ? restan : luego).add(p.recibo);
     if (p.con === 'aparte') { pon('aparte', p.texto, p.importe, `se paga con ${p.conQue}`); continue; }
     if (!p.vence) { pon('aparte', p.texto, p.importe, 'sin fecha: no está restado'); avisos.push(`${p.texto}: falta la fecha de pago`); continue; }
     if (dia(p.vence) > pago) continue;
@@ -98,6 +108,13 @@ export function calcular(d, apuntes = []) {
     pon('antes', p.texto, p.importe, p.domiciliado ? `${vencido ? 'tocaba' : 'lo cobra el banco'} el ${corta(p.vence)}${vencido ? ': el banco todavía no lo ha cobrado' : ''}` : `${vencido ? 'venció' : 'vence'} el ${corta(p.vence)}${vencido ? ', sin confirmar' : ''}`, { dia: dia(p.vence) });
     if (p.importe == null) incompleta.push(p.texto);
     if (!p.con) avisos.push(`${p.texto}: no dice con qué dinero se paga. Se resta por prudencia`);
+  }
+  // Recibos del banco que pueden estar puestos dos veces: si alguno resta de esta saca, la cuenta no se da por buena. Si vencen después, solo se avisa.
+  for (const x of d.dudasDePagos ?? []) {
+    const ahoraSi = x.de.some((k) => restan.has(k)); if (!ahoraSi && !x.de.some((k) => luego.has(k))) continue;
+    if (ahoraSi) incompleta.push(x.duda);
+    if (x.aviso) avisos.push(`${x.aviso}. ${ahoraSi ? `${x.de.length > 1 ? 'Cuento todos' : 'Lo cuento'}, y la cuenta no está cerrada hasta que lo digas` : `De esta saca no resta${x.de.length > 1 ? 'n' : ''}`}. ${x.arreglo}`);
+    for (const k of x.de) porAclarar.add(k);
   }
 
   // Entradas posteriores (R1c, R1b)
@@ -292,6 +309,7 @@ export function calcular(d, apuntes = []) {
     return { con, texto: diceSegun(con, nombres, huchas.some((h) => h.junto)), normal: falta('normal') + deja('normal'), poco: falta('poco') + deja('poco') };
   });
   return {
+    porAclarar: [...porAclarar],
     lineas, avisos, incompleta: [...new Set(incompleta)], total, segun, pesan, pago, sinCaja, movs,
     normal: falta('normal'), poco: falta('poco'), normalSin: falta('normal', sinExtra), pocoSin: falta('poco', sinExtra),
   };

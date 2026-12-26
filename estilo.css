@@ -14,7 +14,7 @@
 html { min-height: 100%; background: var(--cielo) var(--fondo); }
 body { margin: 0; color: var(--tinta); font: 17px/1.4 system-ui, sans-serif; padding-bottom: env(safe-area-inset-bottom); }
 main { max-width: 34rem; margin: 0 auto; padding: 0 16px 32px; }
-.cinta { margin: 0 0 12px; padding: calc(6px + env(safe-area-inset-top)) 16px 6px; background: linear-gradient(100deg, #2a1a8a, #5a2bbd 50%, #b02fa0); color: #fff; text-align: center; font-size: 14px; font-weight: 600; }
+.cinta { margin: 0; padding: calc(6px + env(safe-area-inset-top)) 16px 6px; background: linear-gradient(100deg, #2a1a8a, #5a2bbd 50%, #b02fa0); color: #fff; text-align: center; font-size: 14px; font-weight: 600; }
 h1 { display: flex; align-items: center; gap: 12px; font-size: 26px; margin: 16px 0; }
 h1::before { content: ''; width: 44px; height: 44px; flex: none; background: url(icono-192.png) center / cover; border-radius: 11px; }
 h2 { font-size: 17px; margin: 20px 0 6px; }
@@ -27,12 +27,18 @@ button.suave { background: var(--hoja); border-color: var(--borde); color: var(-
 button:disabled { opacity: .5; }
 :focus-visible { outline: 3px solid var(--foco); outline-offset: 2px; }
 .dos { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.grande { margin: 0 0 14px; padding: 16px 18px; border-radius: 20px; background: var(--petalos); box-shadow: 0 6px 20px rgb(60 30 150 / .28); color: #fff; }
+.grande { margin: 0 -16px 18px; padding: 20px 20px 18px; border-radius: 0 0 28px 28px; background: var(--petalos); box-shadow: 0 6px 20px rgb(60 30 150 / .28); color: #fff; }
 .grande button { background: #fff; border-color: #fff; color: #5a2bbd; }
 .grande p { margin: 0; }
 .grande #titulo, .grande #sin, .grande .nota, .grande .estado, #segun small, .grande .duda, .grande .aviso, .grande .aviso.bien { color: #fff; }
 #segun small { font-size: 13px; }
-#cifra { font-size: 34px; font-weight: 700; line-height: 1.2; }
+#cifra { font-size: 46px; font-weight: 700; line-height: 1.1; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+#cifra span { display: block; margin: 14px 0 2px; font-size: 18px; font-weight: 400; letter-spacing: 0; text-transform: lowercase; }
+#cifra span::first-letter { text-transform: uppercase; }
+#cifra2 { margin-top: 4px; }
+.grande #actualizar { min-height: 54px; margin-top: 18px; font-size: 18px; border-radius: 16px; }
+#masCifra summary { padding: 10px 0 0; font-size: 15px; }
+#masCifra p { margin-top: 8px; }
 #segun { margin: 8px 0 4px; padding: 0; list-style: none; font-size: 15px; }
 #segun .linea { padding: 5px 0; border-color: rgb(255 255 255 / .3); }
 #segun .linea > span:last-child { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -54,8 +60,8 @@ summary { cursor: pointer; }
 #lineas summary > div > div::after { content: ' ▸'; color: var(--gris); }
 #lineas details[open] > summary > div > div::after { content: ' ▾'; }
 #lineas details > div { margin-left: 16px; font-size: 15px; }
-#formApunte summary, #semana summary, #agenda summary, #donde > details > summary, #motor summary, #ultimo summary, #guia > details > summary, #piezasDonde > summary, #cicloDonde > summary, #pasadasDonde > summary, #tickets summary, #entrada summary, #detalleMano > summary, #aparatos summary, #respaldo summary, #conexion summary, #actuales summary, #camino > details > summary, #ensayo summary, #difs summary, .contador summary, #desde summary, #libro summary, #deja summary, #maquinas summary, #gastos summary { padding: 12px 0 4px; min-height: 44px; font-weight: 600; color: var(--violeta); }
-@media (max-width: 360px) { .linea { font-size: 15px; } #cifra { font-size: 29px; } }
+#formApunte summary, #semana summary, #agenda summary, #donde > details > summary, #motor summary, #ultimo summary, #guia > details > summary, #piezasDonde > summary, #cicloDonde > summary, #pasadasDonde > summary, #tickets summary, #entrada summary, #detalleMano > summary, #aparatos summary, #respaldo summary, #conexion summary, #actuales summary, #camino > details > summary, #ensayo summary, #plan summary, #cuenta > details > summary, #difs summary, .contador summary, #desde summary, #libro summary, #deja summary, #maquinas summary, #gastos summary { padding: 12px 0 4px; min-height: 44px; font-weight: 600; color: var(--violeta); }
+@media (max-width: 360px) { .linea { font-size: 15px; } #cifra { font-size: 38px; } }
 .zona { margin: 8px 0; padding: 18px 12px; border: 2px dashed var(--borde); border-radius: 14px; text-align: center; color: var(--tinta); cursor: pointer; }
 .zona.encima { border-color: var(--violeta); background: var(--claro); }
 #archivos { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; opacity: 0; }
@@ -68,7 +74,7 @@ summary { cursor: pointer; }
 #entrada li.error b { color: var(--rojo); }
 #entrada li.repetido, #entrada li.viejo, #entrada li.aparte, #entrada li.desconocido { color: var(--gris); }
 #entrada li small { display: block; color: var(--gris); font-size: 13px; }
-#resumenMano, #resumenTickets, #resumenAparatos, #resumenCopia, #resumenConexion, #resumenActuales, #resumenCamino, #resumenEnsayo, #resumenDifs, #resumenSemana, #resumenAgenda, #resumenDonde, #resumenMotor, #resumenDesde, #resumenGuia, #resumenDeja, #resumenLibro, #resumenUltimo, #resumenMaquinas, #resumenGastos { display: block; font-weight: 400; font-size: 14px; }
+#resumenMano, #resumenTickets, #resumenAparatos, #resumenCopia, #resumenConexion, #resumenActuales, #resumenCamino, #resumenEnsayo, #resumenCuenta, #resumenPlan, #resumenDifs, #resumenSemana, #resumenAgenda, #resumenDonde, #resumenMotor, #resumenDesde, #resumenGuia, #resumenDeja, #resumenLibro, #resumenUltimo, #resumenMaquinas, #resumenGastos { display: block; font-weight: 400; font-size: 14px; }
 #filasMano { border-top: 1px solid var(--raya); margin-top: 8px; }
 .fila > summary { list-style: none; align-items: baseline; }
 .fila > summary::-webkit-details-marker { display: none; }
@@ -107,7 +113,7 @@ input:disabled { background: var(--fondo); color: var(--gris); }
 .cuerpo .linea { align-items: center; }
 .cual { margin-top: 12px; }
 .cual legend { font-weight: 600; }
-#resumenCamino, #resumenEnsayo, #resumenDifs, #resumenSemana, #resumenAgenda, #resumenDonde, #resumenMotor, #resumenDesde, #resumenGuia, #resumenDeja, #resumenLibro, #resumenUltimo, #resumenMaquinas, #resumenGastos { color: var(--gris); }
+#resumenCamino, #resumenEnsayo, #resumenCuenta, #resumenPlan, #resumenDifs, #resumenSemana, #resumenAgenda, #resumenDonde, #resumenMotor, #resumenDesde, #resumenGuia, #resumenDeja, #resumenLibro, #resumenUltimo, #resumenMaquinas, #resumenGastos { color: var(--gris); }
 #resumenUltimo.nuevo, #filasUltimo .nuevo { color: var(--violeta); font-weight: 600; }
 #filasUltimo { list-style: none; margin: 0; padding: 0; }
 #filasUltimo .cuanto { white-space: nowrap; }
@@ -158,8 +164,14 @@ details.anterior > summary { padding: 10px 0 4px; min-height: 44px; font-weight:
 #fotoTicket { display: block; width: 100%; max-height: 60vh; margin: 14px 0 8px; object-fit: contain; background: var(--claro); border: 1px solid var(--raya); border-radius: 12px; }
 /* La portada: lo de hoy, la barra de abajo, tapar cifras y letra grande */
 #principal { padding-bottom: 100px; }
-.mandos { display: flex; justify-content: flex-end; gap: 8px; margin: -4px 0 6px; }
-.grande .mandos button { width: auto; min-height: 36px; margin: 0; padding: 4px 12px; font-size: 14px; font-weight: 600; color: #fff; background: rgb(255 255 255 / .16); border-color: rgb(255 255 255 / .5); border-radius: 18px; }
+.mandos { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+#dias { display: block; font-size: 15px; }
+#dias::first-letter { text-transform: uppercase; }
+#cifra2 span { display: inline-block; text-transform: lowercase; }
+#cifra2 span::first-letter { text-transform: uppercase; }
+#margen button { margin: 8px 8px 0 0; }
+.grande #avisoActualizar:not(:empty) { margin: 12px 0 6px; }
+.grande .mandos button { flex: none; width: auto; min-height: 36px; margin: 0; padding: 4px 12px; font-size: 14px; font-weight: 600; color: #fff; background: rgb(255 255 255 / .16); border-color: rgb(255 255 255 / .5); border-radius: 18px; }
 .grande #ritmo { margin-top: 8px; font-weight: 600; font-size: 16px; }
 #ritmo:empty, #sin:empty { display: none; }
 #hoy h2 { margin: 8px 0 6px; border: 0; padding: 4px 0; color: var(--violeta); }
@@ -198,12 +210,38 @@ button.tarea::after { content: '›'; margin-left: auto; color: var(--violeta); 
 #barra button:active { background: var(--claro); }
 #barra svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 html.letra main { zoom: 1.18; }
+/* Cinco pantallas: solo se ve la elegida */
+#principal[data-ve] > [data-p] { display: none; }
+#principal[data-ve=inicio] > [data-p=inicio], #principal[data-ve=dinero] > [data-p=dinero], #principal[data-ve=apuntar] > [data-p=apuntar], #principal[data-ve=ventas] > [data-p=ventas], #principal[data-ve=mas] > [data-p=mas], #principal[data-ve=plan] > [data-p=plan], #principal[data-ve=hoy] > [data-p=hoy], #principal[data-ve=avisos] > [data-p=avisos] { display: block; }
+#principal[data-ve=inicio] > #accesos { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 0 0 18px; }
+#accesos button { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-end; gap: 2px; min-height: 124px; margin: 0; padding: 16px; text-align: left; font-size: 17px; line-height: 1.25; color: var(--tinta); background: var(--hoja); border: 1px solid var(--raya); border-radius: 20px; box-shadow: 0 2px 10px rgb(80 60 140 / .07); }
+#accesos button:active { background: var(--claro); }
+#accesos svg { width: 32px; height: 32px; margin: 0 0 auto; fill: none; stroke: var(--violeta); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#accesos small { font-size: 14px; font-weight: 400; color: var(--gris); }
+#accesos .ojo { border-color: var(--rosa); }
+#accesos .ojo svg { stroke: var(--rojo); }
+#accesos .ojo small { color: var(--rojo); font-weight: 600; }
+#cabeza { display: flex; align-items: center; gap: 12px; margin: 18px 0 16px; }
+#cabeza h1 { margin: 0; font-size: 28px; }
+#cabeza h1::before { content: none; }
+#volver { flex: none; width: 48px; margin: 0; padding: 0 0 4px; font-size: 30px; line-height: 1; color: var(--violeta); background: var(--hoja); border-color: var(--raya); border-radius: 50%; }
+#barra button[aria-current] { background: var(--claro); }
+#sinAvisos { padding: 16px; }
+#resumenMano:empty::after { content: 'Arqueos, pagos, bancos, sacas y lo demás'; color: var(--gris); }
+/* Cada apartado cerrado es una fila grande, con su flecha */
+#principal > :is(.hoja, form) > details > summary { position: relative; list-style: none; padding: 14px 32px 8px 0; font-size: 18px; }
+#principal > :is(.hoja, form) > details > summary::-webkit-details-marker { display: none; }
+#principal > :is(.hoja, form) > details > summary::after { content: '›'; position: absolute; right: 4px; top: 50%; font-size: 28px; line-height: 1; transform: translateY(-50%); }
+#principal > :is(.hoja, form) > details[open] > summary::after { transform: translateY(-50%) rotate(90deg); }
 #margen { border-left: 5px solid var(--violeta); }
 #margen.falta { border-left-color: var(--rojo); }
 #margen.falta h2 { color: var(--rojo); }
 #filasMargen p { margin: 8px 0; }
-html.tapado :is(#filasMargen p, #filasUltimo .cuanto, #filasGemelos .cuanto, #resumenDesde, #filasDesde .cuanto, #filasDesde .nota, #resumenDonde, #resumenMotor, #filasMotor small, #filasMotor .cuanto, #filasDonde .cuanto, #filasPiezas .cuanto, #filasPagar, #filasCiclo .cuanto, #filasCiclo small, #filasPasadas .cuanto, #filasPasadas small, .supone .cuanto, .cuadra, .montones li span, #cifra, #cifra2, #sin, #ritmo, #segun .linea > span:last-child, #avisos li, #textoParte p, #manana, .tarea small, #lineas strong, #lineas small, #lineas h2 > span:last-child, #filasCamino .cuanto, #filasCamino small, #resumenCamino, #resumenDifs, #filasDifs .linea, #resumenSemana, #filasSemana, #resumenDeja, #filasDeja, #filasLibro, #resumenGastos, #filasGastos :is(ul, p), #dibujoCamino, #saleEnsayo, #camposEnsayo label, .fila > summary > span:last-child, .cuerpo .linea > :last-child, .cuerpo .puestos, .cuerpo .importe, #resumenActuales, #faltanCuenta) { filter: blur(9px); user-select: none; }
+html.tapado :is(#filasMargen p, #plan .cuanto, #planPagos .nota, #planVender p, #planCampos label, #filasUltimo .cuanto, #filasGemelos .cuanto, #resumenDesde, #filasDesde .cuanto, #filasDesde .nota, #resumenDonde, #resumenMotor, #filasMotor small, #filasMotor .cuanto, #filasDonde .cuanto, #filasPiezas .cuanto, #filasPagar, #filasCiclo .cuanto, #filasCiclo small, #filasPasadas .cuanto, #filasPasadas small, .supone .cuanto, .cuadra, .montones li span, #cifra, #cifra2, #sin, #ritmo, #segun .linea > span:last-child, #avisos li, #textoParte p, #manana, .tarea small, #lineas strong, #lineas small, #lineas h2 > span:last-child, #filasCamino .cuanto, #filasCamino small, #resumenCamino, #resumenDifs, #filasDifs .linea, #resumenSemana, #filasSemana, #resumenDeja, #filasDeja, #filasLibro, #resumenGastos, #filasGastos :is(ul, p), #dibujoCamino, #saleEnsayo, #camposEnsayo label, .fila > summary > span:last-child, .cuerpo .linea > :last-child, .cuerpo .puestos, .cuerpo .importe, #resumenActuales, #faltanCuenta) { filter: blur(9px); user-select: none; }
 html.tapado #cifra { filter: blur(16px); }
+/* Lo escrito en una casilla de dinero, a puntos en cuanto se sale de ella */
+html.tapado #principal input:is([inputmode=decimal], [inputmode=numeric]):not(:focus) { -webkit-text-security: disc; }
+html.tapado #principal .suman { filter: blur(9px); }
 #agenda .linea small { display: block; }
 #filasDeja select, #filasLibro select { margin-top: 8px; }
 #filasLibro ul { margin: 8px 0; padding: 0; list-style: none; }

@@ -1,4 +1,5 @@
 // Hacer la foto de un ticket, o elegirla, mirar que se lea y mandarla a Drive. Solo pantalla.
+import { traer } from './pantallas.js';
 import * as puerta from './puerta.js';
 import { aCentimos } from './dinero.js';
 import { preparar, dejar, subir, cuantos } from './tickets.js';
@@ -32,7 +33,7 @@ async function ensenar() {
     const c = $('fotoTicket'); c.hidden = !p.lienzo;
     if (p.lienzo) { const k = Math.min(1, 1400 / Math.max(p.lienzo.width, p.lienzo.height)); c.width = p.lienzo.width * k; c.height = p.lienzo.height * k; c.getContext('2d').drawImage(p.lienzo, 0, 0, c.width, c.height); p.lienzo.width = p.lienzo.height = 0; }
     $('miraTicket').textContent = `${total > 1 ? `${total - cola.length + 1} de ${total}. ` : ''}${p.lienzo ? 'Mira que se lea bien.' : `PDF: ${cola[0].name}`}`;
-    actual = p; $('formTicket').hidden = false; $('formTicket').scrollIntoView({ block: 'nearest' }); return;
+    actual = p; $('formTicket').hidden = false; traer($('formTicket'), 'nearest'); return;
   }
   $('cogerTicket').hidden = false;
 }

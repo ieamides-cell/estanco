@@ -2,21 +2,23 @@
 import { el, abrirFila } from './apuntar.js';
 import { camino } from './camino.js';
 import { tareas, manana, ritmo, diceRitmo, parte } from './hoy.js';
+import { esPantalla, pantalla, traer } from './pantallas.js';
 import * as almacen from './almacen.js';
 
 const $ = (id) => document.getElementById(id);
 let frases = [];
 
 // ---- Ir a un sitio. Vale desde la barra, desde la lista de hoy y desde los accesos del icono.
-const abre = (id) => { const s = $(id); if (!s || s.hidden) return null; const x = s.matches('details') ? s : s.querySelector('details'); if (x) x.open = true; s.scrollIntoView({ block: 'start' }); return s; };
+const abre = (id) => { const s = $(id); if (!s || s.hidden) return null; const x = s.matches('details') ? s : s.querySelector('details'); if (x) x.open = true; traer(s); return s; };
 export function ir(donde) {
   const [a, ...b] = String(donde).split(' '), turno = b.join(' ');
-  if (a === 'inicio') { scrollTo({ top: 0 }); return true; }
+  if (a === 'plan') { const d = $('plan').querySelector('details'); if (d) d.open = true; } // se entra con el plan ya abierto
+  if (esPantalla(a)) { pantalla(a); scrollTo({ top: 0 }); return true; }
   if (a === 'caja') { const s = abre('formApunte'); if (s && turno && [...$('turno').options].some((o) => o.value === turno)) { $('turno').value = turno; $('turno').dataset.elegido = '1'; } if (s) $('importe').focus({ preventScroll: true }); return !!s; }
   if (a === 'ticket') return !!abre('tickets');
   if (a === 'archivos') return !!abre('entrada');
-  if (['mano', 'agenda', 'deja', 'ensayo', 'maquinas', 'gastos', 'libro', 'conexion', 'respaldo'].includes(a)) return !!abre(a);
-  if (['corte', 'pago', 'saca', 'arqueo', 'mueve', 'bizum'].includes(a)) { if (!abre('mano')) return false; const f = abrirFila({ pago: 'pagos', arqueo: 'recuento' }[a] ?? a); if (f) f.scrollIntoView({ block: 'start' }); return true; }
+  if (['mano', 'agenda', 'deja', 'ensayo', 'camino', 'cuenta', 'maquinas', 'gastos', 'libro', 'conexion', 'respaldo'].includes(a)) return !!abre(a);
+  if (['corte', 'pago', 'saca', 'arqueo', 'mueve', 'bizum'].includes(a)) { if (!abre('mano')) return false; const f = abrirFila({ pago: 'pagos', arqueo: 'recuento' }[a] ?? a); if (f) traer(f); return true; }
   return false;
 }
 // El icono puede pedir un sitio con «?ir=». Se atiende una vez, ya con la aplicación abierta.
@@ -83,4 +85,4 @@ const pintarLuz = () => { const si = luz ? luz === 'oscuro' : noche.matches, h =
 $('oscuro').hidden = !CSS.supports('color', 'light-dark(#fff, #000)'); pintarLuz(); noche.addEventListener('change', pintarLuz);
 almacen.leerAjuste('gusto|luz').then((x) => { if (!luz && x) { luz = x; pintarLuz(); } }).catch(() => {});
 $('oscuro').addEventListener('click', () => { luz = (luz ? luz === 'oscuro' : noche.matches) ? 'claro' : 'oscuro'; pintarLuz(); almacen.guardarAjuste('gusto|luz', luz).catch(() => {}); });
-for (const b of document.querySelectorAll('#barra button')) b.addEventListener('click', () => ir(b.dataset.ir));
+for (const b of document.querySelectorAll('#barra button, #accesos button')) b.addEventListener('click', () => ir(b.dataset.ir));

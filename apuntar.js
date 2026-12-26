@@ -1,8 +1,9 @@
 // Formularios para poner a mano lo que no viene en ningún archivo. Solo pantalla: guardar y calcular lo hacen otros.
+import { traer } from './pantallas.js';
 import { apuntarMedias, dejarMedias, olvidarMedias, pintarMedias, tocaPoner, loQueToca } from './medias.js';
 import { aCentimos, euros, corta, larga, dia, sumarDias, diasEntre } from './dinero.js';
-import { dato, lista, previsto, festivo, abiertoAntes, claveConcepto, pagadas } from './mano.js';
-import { CLASES, ENTRAN, nombreClase, aLocal, vigentes } from './archivos.js';
+import { dato, lista, previsto, festivo, abiertoAntes, claveConcepto, pagadas, DEL_EXCEL, nombreRecibo } from './mano.js';
+import { CLASES, ENTRAN, ENTRO, nombreClase, aLocal, vigentes } from './archivos.js';
 import { proximaEntrega } from './calendario.js';
 import { previstoDe } from './actuales.js';
 import { QUEDA, JUNTO, verCorte, contraAnterior, parada, conMovimientos, contadoTarde } from './corte.js';
@@ -26,7 +27,7 @@ const montadas = new Map(); // id de la fila -> { caja, texto, montar }
 // Quien cuenta de una vez escribe el total y no toca esto. `antes`: lo que se contó la otra vez, al corregir.
 const PIEZAS = [50000, 20000, 10000, 5000, 2000, 1000, 500, 200, 100, 50, 20, 10, 5, 2, 1];
 export function contador(casilla, antes) {
-  const d = el('details', 'contador'), rejilla = el('div', 'piezas'), total = el('p', 'nota'), hay = [], montones = []; let puesto = null;
+  const d = el('details', 'contador'), rejilla = el('div', 'piezas'), total = el('p', 'nota suman'), hay = [], montones = []; let puesto = null;
   const sumar = () => {
     const mal = hay.find((x) => !/^\d{0,5}$/.test(x.i.value.trim()));
     if (mal) { total.textContent = `No entiendo «${mal.i.value.trim()}» en los de ${nombre(mal.c)}. Pon solo cuántos hay`; casilla.value = ''; puesto = null; return; }
@@ -69,6 +70,7 @@ export function campo(c) {
   if (c.tipo === 'uno') for (const [v, t] of c.ops) { const o = el('option', '', t); o.value = v; i.append(o); }
   else if (c.tipo === 'si') { i.type = 'checkbox'; i.checked = Boolean(c.valor); } else if (c.tipo === 'dia') i.type = 'date'; else if (c.tipo === 'clave') { i.type = 'password'; i.autocomplete = c.auto; } else if (c.tipo === 'momento') i.type = 'datetime-local'; else if (c.tipo === 'euros') i.inputMode = 'decimal';
   if (c.tipo !== 'si') i.value = c.tipo === 'euros' ? cifra(c.valor) : c.valor ?? '';
+  i.deInicio = c.tipo === 'si' ? String(i.checked) : i.value; // para saber si se ha cambiado algo sin guardar
   if (c.sombra) i.placeholder = c.sombra;
   if (c.titulo) caja.append(el('h3', '', c.titulo));
   if (c.tipo === 'si') caja.append(i, l); else caja.append(l, i);
@@ -106,7 +108,7 @@ export function formulario(campos, hacer, { boton = 'Guardar', dejar, medias } =
 }
 export const boton = (texto, hacer, clase = 'corto') => { const b = el('button', clase, texto); b.type = 'button'; b.addEventListener('click', () => hacer(b)); return b; };
 // Quitar pide un segundo toque. No se borra: deja de contar y queda guardado.
-const quitar = (clave, texto = 'Quitar') => boton(texto, (b) => { if (b.dataset.seguro) return guardar([[clave, null]]); b.dataset.seguro = 1; b.textContent = '¿Seguro? Toca otra vez'; return null; });
+const quitar = (clave, texto = 'Quitar', mas = []) => boton(texto, (b) => { if (b.dataset.seguro) return guardar([[clave, null], ...mas]); b.dataset.seguro = 1; b.textContent = '¿Seguro? Toca otra vez'; return null; });
 
 // Guarda y vuelve a montar la fila abierta. Devuelve el fallo, si lo hay.
 async function guardar(cambios) {
@@ -125,7 +127,7 @@ function conLista(cont, { items, nuevo, formu, vacio, medias }) {
   const abrir = (clave, valores) => { sitio.replaceChildren(formu(clave, valores, items.length ? () => { sitio.replaceChildren(mas()); } : null)); };
   const mas = () => boton(nuevo, () => abrir(null, {}), 'suave');
   // Con mucho detalle, lo nuevo va arriba y los anteriores salen recogidos: si no, en el móvil hay que bajar varias pantallas.
-  const largos = items.some((x) => x.detalle), corrige = (x) => (v = x.datos) => { abrir(x.clave, v); if (largos) sitio.scrollIntoView({ block: 'start' }); };
+  const largos = items.some((x) => x.detalle), corrige = (x) => (v = x.datos) => { abrir(x.clave, v); if (largos) traer(sitio); };
   items.forEach((x, i) => {
     const li = el('li'), bs = el('div', 'botones'), dentro = largos && i ? el('details', 'anterior') : li; li.append(el('b', '', x.texto)); if (x.nota) li.append(el('small', '', x.nota));
     if (dentro !== li) { dentro.append(el('summary', '', 'Ver y corregir')); li.append(dentro); }
@@ -399,11 +401,38 @@ function media(cont) {
 // ---- Pagos
 const CON = [['', 'No lo sé todavía'], ['cuenta', 'Con el dinero de esta cuenta'], ['aparte', 'Con otro dinero que no está aquí']];
 function pagos(cont) {
-  const desde = ctx.d.recuento?.cuando ?? '', mios = lista(ctx.v, 'pago').filter((p) => !p.datos.pagado || p.datos.pagado > desde).sort((a, b) => (a.datos.pagado ? 1 : 0) - (b.datos.pagado ? 1 : 0) || (a.datos.vence || '9').localeCompare(b.datos.vence || '9'));
-  const banco = ctx.d.pagos.filter((p) => p.recibo && !mios.some((m) => m.clave === p.recibo) && !ctx.v.has(p.recibo)).map((p) => ({ clave: p.recibo, datos: { texto: p.texto, importe: p.importe }, texto: `${p.texto}: ${euros(p.importe)}`, nota: 'Falta la fecha', botones: (corregir) => [boton('Completar', () => corregir())] }));
-  conLista(cont, { nuevo: 'Apuntar otro pago', vacio: true, items: [...banco, ...mios.map((p) => ({ ...p, texto: `${p.datos.texto}: ${p.varios ? 'hay dos datos distintos' : p.datos.importe == null ? 'falta el importe' : euros(p.datos.importe)}`,
-    nota: p.datos.pagado ? `Pagado el ${hora(p.datos.pagado)}` : `${p.datos.vence ? `Hasta el ${larga(p.datos.vence)}` : 'Falta la fecha'}${p.datos.con === 'aparte' ? ` · con ${p.datos.conQue}` : p.datos.con ? '' : ' · no dice con qué dinero'}`,
-    botones: (corregir) => [boton(p.datos.pagado ? 'Corregir' : 'Corregir o marcar pagado', () => corregir()), quitar(p.clave)] }))],
+  // Lo pagado sale mientras reste: lo del banco, desde la hora de su saldo; lo demás, desde el recuento. Y lo que haya que aclarar.
+  const caja = ctx.d.recuento?.cuando ?? '', saldo = (ctx.d.bancos ?? []).map((b) => b.cuando).sort()[0] ?? '', aclara = (k) => ctx.d.dudosos?.[k]?.length > 0 || Boolean(ctx.d.dudosos?.[k] && ctx.r?.porAclarar?.includes(k));
+  const yaDicho = (p) => !p.variantes && p.datos.dicho === 'pagado';
+  const mios = lista(ctx.v, 'pago').filter((p) => (yaDicho(p) ? ctx.d.yaEnLista?.includes(p.clave) || p.datos.vence >= ctx.hoy || aclara(p.clave) || ctx.r?.porAclarar?.includes(p.clave) : p.variantes || !p.datos.pagado || p.datos.pagado > (p.datos.de === 'banco' && saldo < caja ? saldo : caja) || aclara(p.clave) || ctx.r?.porAclarar?.includes(p.clave))).sort((a, b) => (a.datos.pagado || yaDicho(a) ? 1 : 0) - (b.datos.pagado || yaDicho(b) ? 1 : 0) || (a.datos.vence || '9').localeCompare(b.datos.vence || '9'));
+  const banco = ctx.d.pagos.filter((p) => p.recibo && !mios.some((m) => m.clave === p.recibo) && !ctx.v.get(p.recibo)?.distintos.some((m) => m.datos)).map((p) => ({ clave: p.recibo, visto: p.visto, iguales: p.iguales, exacto: Boolean(p.banco), datos: { texto: p.texto, importe: p.importe, ...(p.iguales > 1 ? { iguales: p.iguales } : {}), ...(p.noEs ? { noSon: p.noEs } : {}) }, texto: `${p.texto}: ${euros(p.importe)}`, nota: `${p.banco ? `«${p.banco}». ` : ''}${p.iguales > 1 ? `Hay ${p.iguales} iguales. ` : ''}Falta la fecha`, botones: (corregir) => [boton('Completar', () => corregir())] }));
+  // Los del Excel sin fecha se completan aquí, por su código. Dos sin código y con el mismo nombre no se distinguen, tenga fecha el otro o no: esos, en el Excel.
+  const excel = ctx.d.pagos.filter((p) => p.deExcel && !p.vence && !p.pagado), solos = excel.filter((p) => ctx.d.pagos.filter((q) => q.deExcel === p.deExcel).length === 1 && !mios.some((m) => m.clave === DEL_EXCEL + p.deExcel));
+  const deE = solos.map((p) => ({ clave: DEL_EXCEL + p.deExcel, datos: { texto: p.texto, importe: p.importe, con: p.con }, texto: `${p.texto}: ${p.importe == null ? 'falta el importe' : euros(p.importe)}`, nota: `Del ${ctx.d.conLibro ? 'libro' : 'Excel'}. Falta la fecha: no está restado`, botones: (corregir) => [boton('Poner la fecha', () => corregir())] }));
+  // El banco puede enseñar como pendiente uno ya pagado. Que haya un pago igual no lo prueba: se enseña y lo dice una persona.
+  const igual = (p) => { const f = p.clave.match(/\d{4}-\d\d-\d\d/)[0], x = ctx.d.pagos.find((q) => q.pagado && q.importe === p.datos.importe && Math.abs(diasEntre(f, q.pagado.slice(0, 10))) <= 5); return x ? `. Hay un pago igual ya hecho el ${corta(x.pagado)}: ${x.texto}` : ''; };
+  for (const p of banco) { p.nota += igual(p); p.botones = (corregir) => [boton('Completar', () => corregir()), boton('Ya está pagado', () => guardar([[p.visto, { clase: 'pagado', iguales: p.iguales, ...(p.exacto ? { exacto: true } : {}) }]]))]; }
+  const vistos = (ctx.d.vistos ?? []).map((p) => ({ clave: p.recibo, datos: {}, texto: `${p.texto}: ${euros(p.importe)}`, nota: `${p.banco ? `«${p.banco}». ` : ''}Dicho aquí que ya está pagado`, botones: () => [quitar(p.visto, 'Sigue pendiente')] }));
+  // Completado con la 56, sin el nombre del banco: se dice cuál es y se le apunta el nombre. La clave no cambia, y así dos aparatos hablan siempre del mismo pago.
+  const dudaDe = (k) => { const { ya, con, todos } = ctx.d.losDeEseDia[k]; return `${todos.length ? 'Di cuál es en el banco. ' : ''}${con.length ? `${ya.length ? `Si es «${ya.join('» o «')}», que ya está completado, quita uno de los dos.` : 'Puede ser el mismo recibo que otro de estos. Si lo es, quita uno.'} Si no, toca «Son pagos distintos». ` : ''}`; };
+  // Lo dicho en otro aparato de ese mismo recibo: al corregir o quitar el pago se retira, para que no vuelva a salir después como si valiera.
+  const retira = (k) => { const q = ctx.d.dichoDe?.[k] ?? banco.find((b) => b.clave === k)?.visto; return q && ctx.v.get(q)?.distintos.some((m) => m.datos) ? [[q, null]] : []; };
+  // Lo que se decida va en el propio pago (`dicho`), con su fecha: si otro aparato decide lo contrario sin verlo, quedan los dos y se pregunta.
+  const di = (p, dicho) => () => guardar([[p.clave, { ...p.datos, dicho }], ...retira(p.clave)]);
+  const chocan = (p) => Boolean(!p.varios && !p.datos.pagado && !yaDicho(p) && ctx.d.dichoDe?.[p.clave]), decide = (p) => (chocan(p) ? [boton('Ya está pagado', di(p, 'pagado')), boton('Hay que pagarlo', di(p, 'pagar'))] : yaDicho(p) ? [boton('Hay que pagarlo', di(p, 'pagar'))] : []);
+  // Dos aparatos con datos distintos: se enseñan los dos y se elige de un toque. Qué recibo es solo se conserva si en eso están de acuerdo.
+  const comoEs = (x) => !x ? 'quitado' : x.dicho === 'pagado' ? 'ya está pagado' : `${x.importe == null ? 'sin importe' : euros(x.importe)}, ${x.pagado ? `pagado el ${hora(x.pagado)}${x.de === 'banco' ? ' por el banco' : ''}` : x.vence ? `hasta el ${larga(x.vence)}` : 'sin fecha'}${x.con === 'aparte' ? `, con ${x.conQue}` : ''}`;
+  const elige = (p) => { const hay = (p.variantes ?? []).filter((q) => q.datos), mismo = new Set(hay.map(({ datos: x }) => JSON.stringify([x.es, x.noSon, x.distinto]))).size === 1;
+    return [...new Map(hay.map((q) => [`Vale: ${comoEs(q.datos)}`, q.datos]))].map(([t, { es, noSon, distinto, ...x }]) => boton(t, () => guardar([[p.clave, { ...x, ...(mismo ? { ...(es ? { es } : {}), ...(noSon ? { noSon } : {}), ...(distinto ? { distinto } : {}) } : {}) }], ...retira(p.clave)]))); };
+  const decir = (p) => { const xs = ctx.d.dudosos?.[p.clave]; if (!xs || !aclara(p.clave) || (p.varios && !p.cual)) return [];
+    const { es, noSon, iguales, distinto, ...resto } = p.datos, suyos = ctx.d.losDeEseDia[p.clave], dist = !p.cual && distinto ? { distinto } : {}, solos = [...new Map(xs.map((r) => [nombreRecibo(r.recibo), r]))];
+    const di = (que) => guardar([[p.clave, { ...resto, ...dist, ...que }]]), junta = (...ys) => [...new Set(ys.flat().filter(Boolean))].sort(), lleva = p.cual ? {} : { ...(es ? { es } : {}), ...(iguales ? { iguales } : {}), ...(noSon ? { noSon } : {}) };
+    return [...solos.map(([nom, r]) => boton(`Es «${r.banco}»`, () => di({ es: nom, ...(r.iguales > 1 ? { iguales: r.iguales } : {}), ...(solos.length > 1 && nombreRecibo(p.clave) ? { noSon: junta(solos.map(([x]) => x).filter((x) => x !== nom)) } : {}) }))),
+      ...(suyos.todos.length ? [boton(suyos.mudo ? 'Es el que sale sin nombre' : 'No es ninguno', () => di({ noSon: junta(p.cual ? [] : [noSon, es].flat(), suyos.todos) }))] : []),
+      ...(suyos.con.length ? [boton('Son pagos distintos', () => di({ ...lleva, distinto: junta(dist.distinto, suyos.con) }))] : [])]; };
+  conLista(cont, { nuevo: 'Apuntar otro pago', vacio: true, items: [...banco, ...deE, ...mios.map((p) => ({ ...p, texto: `${p.datos.texto}: ${p.varios && !p.cual ? 'hay dos datos distintos' : p.datos.importe == null ? 'falta el importe' : euros(p.datos.importe)}`,
+    nota: ((n) => (n && !p.varios ? `«${n}». ` : ''))(p.datos.es ?? nombreRecibo(p.clave)) + (aclara(p.clave) ? dudaDe(p.clave) : '') + (chocan(p) ? 'En otro aparato se ha dicho que ya está pagado. Di cuál vale. ' : '') + (yaDicho(p) ? 'Dicho aquí que ya está pagado' : p.variantes ? `${p.variantes.map((q) => `${q.quien}: ${comoEs(q.datos)}`).join(' · ')}` : p.datos.pagado ? `Pagado el ${hora(p.datos.pagado)}` : `${p.datos.vence ? `Hasta el ${larga(p.datos.vence)}` : 'Falta la fecha'}${p.datos.con === 'aparte' ? ` · con ${p.datos.conQue}` : p.datos.con ? '' : ' · no dice con qué dinero'}`),
+    botones: (corregir) => [...decide(p), ...elige(p), ...decir(p), ...(yaDicho(p) ? [] : [boton(p.datos.pagado ? 'Corregir' : 'Corregir o marcar pagado', () => corregir())]), quitar(p.clave, 'Quitar', retira(p.clave))] })), ...vistos],
   formu: (clave, v, dejar) => formulario({
     texto: { texto: '¿Qué hay que pagar?', valor: v.texto }, importe: { texto: 'Importe', tipo: 'euros', valor: v.importe, nota: 'Si no lo sabes, déjalo vacío: la cuenta saldrá incompleta.' },
     vence: { texto: '¿Hasta qué día se puede pagar?', tipo: 'dia', valor: v.vence }, con: { texto: '¿Con qué dinero se paga?', tipo: 'uno', ops: CON, valor: v.con ?? '' },
@@ -415,8 +444,9 @@ function pagos(cont) {
     if (x.ya && !x.pagado) return 'Pon cuándo se pagó';
     if (x.ya && x.pagado > yaSon()) return 'Ese momento todavía no ha llegado';
     const raro = lejos(x.vence, 'El último día para pagar') ?? (x.ya ? lejos(x.pagado, 'El día en que se pagó') : null); if (raro) return raro;
-    const { ya, ...resto } = x;
-    return guardar([[clave ?? nuevaClave('pago'), { ...resto, vence: x.vence || null, con: x.con || null }]]);
+    // Qué recibo es se conserva al corregir. Si dos aparatos no están de acuerdo, no: se vuelve a preguntar.
+    const { ya, ...resto } = x, mio = mios.find((m) => m.clave === clave), { es, noSon, iguales, distinto } = mio?.varios ? { iguales: nombreRecibo(clave) && mio.datos.iguales } : mio?.datos ?? v;
+    return guardar([[clave ?? nuevaClave('pago'), { ...resto, ...(es ? { es } : {}), ...(iguales ? { iguales } : {}), ...(noSon ? { noSon } : {}), ...(distinto ? { distinto } : {}), ...(clave && !x.ya && (mio?.datos.dicho || retira(clave).length) ? { dicho: 'pagar' } : {}), vence: x.vence || null, con: x.con || null }], ...(clave ? retira(clave) : [])]);
   }, { dejar }).f });
 }
 
@@ -463,11 +493,20 @@ function salidas(cont) {
 
 // ---- Efectivo ingresado en el banco (S12)
 function ingresos(cont) {
-  const ul = el('ul', 'puestos'); cont.append(el('p', 'nota', 'Si salió de lo contado o de la caja, ya está en el banco y se quita del efectivo una vez.'), ul);
+  const ul = el('ul', 'puestos'); cont.append(el('p', 'nota', '¿Ese dinero sigue contado en el efectivo de la aplicación? Di que no si lo sacaste antes de contar el dinero, o si no era del estanco: así no se resta otra vez.'), ul);
   for (const x of [...ctx.d.ingresados].reverse()) {
     const li = el('li'), bs = el('div', 'botones');
-    for (const [k, t] of [['dentro', 'Salió de lo contado'], ['fuera', 'No salió de ahí']]) bs.append(boton(t, () => guardar([[x.clave, { clase: k }]]), x.de === k ? 'corto puesto' : 'corto'));
+    for (const [k, t] of [['dentro', 'Sí, descontarlo'], ['fuera', 'No, ya está fuera']]) bs.append(boton(t, () => guardar([[x.clave, { clase: k }]]), x.de === k ? 'corto puesto' : 'corto'));
     li.append(el('b', '', `${larga(x.dia)}: ${euros(x.importe)}`), el('small', '', x.aMano ? 'dicho a mano' : x.de ? 'quitado solo: es un ingreso en cajero posterior al recuento' : 'sin decir: puede estar dos veces'), bs); ul.append(li);
+  }
+}
+
+// ---- Dinero que entra en el banco y no es de ventas ni efectivo ingresado. No cambia la cuenta: ya está en el saldo.
+function entraron(cont) {
+  const ul = el('ul', 'puestos'); cont.append(el('p', 'nota', '¿De dónde salió este dinero? Ya está en el saldo del banco, así que la cuenta no cambia. Si es un préstamo, apunta en «Otros pagos» cuándo hay que devolverlo.'), ul);
+  for (const x of [...ctx.d.entraron].reverse()) {
+    const li = el('li'), bs = el('div', 'botones'); for (const [k, t] of Object.entries(ENTRO)) bs.append(boton(t, () => guardar([[x.clave, { clase: k }]]), x.de === k ? 'corto puesto' : 'corto'));
+    li.append(el('b', '', `${larga(x.dia)}: ${euros(x.importe)}${x.cuenta ? `, cuenta ···${x.cuenta}` : ''}`), el('small', '', x.de === 'prestamo' ? 'un préstamo: la devolución se apunta en «Otros pagos»' : x.de ? 'dicho a mano' : x.antes ? `sin decir. Antes se dijo de uno igual: ${x.antes.map((k) => ENTRO[k]?.toLowerCase() ?? k).join(' y ')}` : 'sin decir'), bs); ul.append(li);
   }
 }
 
@@ -495,12 +534,14 @@ function filas() {
   pon('tienda', 'Previsión de la tienda', prevision('tienda'), ft ? 'falta' : d.saca ? 'puesta' : 'después de la saca', ft && Boolean(d.saca));
   for (const h of d.huchas ?? []) if (d.saca && !h.junto && diasEntre(h.cuando, d.saca.pago) > 1) { const rec = dato(v, `recoge|${h.maquina}`)?.dia, f = r.incompleta.some((t) => t.startsWith(`Previsión de ${h.maquina} del`)); pon(`maquina ${h.maquina}`, `Previsión de ${h.maquina}`, prevision(h.maquina), f ? 'falta' : rec ? `se recoge el ${corta(rec)}` : 'sin día de recogida', f); }
   if (ctx.lecturas.some((l) => l.tipo === 'cierre' || l.tipo === 'ventas')) pon('media', 'Media de tus ventas', media, 'media, no motor');
-  const pend = d.pagos.filter((p) => !p.pagado), sinF = pend.filter((p) => !p.vence).length;
-  pon('pagos', 'Otros pagos', pagos, !pend.length ? 'ninguno' : sinF ? `${pend.length}, ${sinF} sin fecha` : `${pend.length}`, sinF > 0);
+  const pend = d.pagos.filter((p) => !p.pagado), sinF = pend.filter((p) => !p.vence).length, cual = Object.keys(d.dudosos ?? {}).filter((k) => d.dudosos[k].length || r.porAclarar?.includes(k)).length;
+  pon('pagos', 'Otros pagos', pagos, cual ? `${cual} por decir cuál es` : !pend.length ? 'ninguno' : sinF ? `${pend.length}, ${sinF} sin fecha` : `${pend.length}`, sinF + cual > 0);
   pon('mueve', 'Dinero que entra o cambia de sitio', mueve, '');
   const mov = porExplicar(), sin = mov.filter((m) => !m.clase).length, ing = d.ingresados ?? [], duda = ing.filter((x) => !x.de).length;
   if (mov.length || recordados().length) pon('salidas', 'Entradas y salidas de la caja', salidas, sin ? `${sin} sin explicar` : mov.length ? 'explicadas' : '', sin > 0);
   if (ing.length) pon('ingresos', 'Ingresos en el banco', ingresos, duda ? `${duda} sin decir` : `${ing.length}`, duda > 0);
+  const en = d.entraron ?? [], sinDe = en.filter((x) => !x.de).length;
+  if (en.length) pon('entraron', 'Dinero que ha entrado en el banco', entraron, sinDe ? `${sinDe} sin decir` : `${en.length}`, sinDe > 0);
   const bz = d.bizums ?? [], noVenta = bz.filter((x) => x.fuera).length;
   if (bz.length) pon('bizum', 'Bizum recibidos', bizums, noVenta ? `${noVenta} no ${noVenta === 1 ? 'es una venta' : 'son ventas'}` : `${bz.length}`);
   const prox = lista(v, 'fiesta').map((x) => x.clave.split('|')[1]).filter((f) => f >= ctx.hoy).sort()[0];
@@ -532,7 +573,7 @@ export function abrirLoQueFalta() {
   const f = [...montadas.values()].find((x) => x.falta); if (!f) return false;
   document.getElementById('detalleMano').open = true; f.caja.open = true;
   // Sin decir quién apunta no se puede guardar: se enseña eso primero.
-  (document.getElementById('quienMano').value ? f.caja : document.getElementById('detalleMano')).scrollIntoView({ block: 'start' });
+  traer(document.getElementById('quienMano').value ? f.caja : document.getElementById('detalleMano'));
   return true;
 }
 // Abre una fila por su nombre. Devuelve la fila, o nada si no está.

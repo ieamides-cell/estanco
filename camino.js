@@ -42,14 +42,19 @@ export function camino(d, r) {
 
 // ---- ¿Y si…? Devuelve otros datos con los cambios puestos. Los de verdad no se tocan.
 export const clavePago = (p) => `${p.texto}|${p.importe}|${p.vence}`;
+// Lo cobra el banco por su cuenta: domiciliado, recibo del banco completado a mano (`recibo`) o apuntado que es una de esas facturas (`cargo`). Aplazarlo aquí no para el cobro: no se prueba.
+export const cobraElBanco = (p) => Boolean(p.domiciliado || p.recibo || p.cargo);
+// Y los que tienen el importe justo de un recibo o de un apuntado que se ha unido a una factura: no se sabe cuál de ellos cobra el banco, así que no se prueba con ninguno, estén en el orden que estén. De una factura puesta aparte no: ya se sabe que es otra cosa, y si se duda se marca `cargo`.
+// `recibosDelBanco`: los importes de los recibos que el banco tiene pendientes, también los que se están preguntando y por eso no salen en los pagos.
+export function losDelBanco(d) { const xs = (d.pagos ?? []).filter((p) => !p.pagado), son = new Set([...(d.recibosDelBanco ?? []), ...xs.filter((p) => p.recibo || p.cargo).map((p) => p.importe)].filter((i) => i != null)); return new Set(xs.filter((p) => cobraElBanco(p) || son.has(p.importe))); }
 // Lo que se puede probar: pagos que restan antes de la saca, máquinas con dinero dentro y hasta cuánto puede bajar la saca.
 export function loQueSePrueba(d, r) {
   if (!d.saca || sin(r)) return null;
   const hoy = dia(d.ahora), dias = []; for (let f = hoy; f < r.pago; f = sumarDias(f, 1)) dias.push(f);
-  const van = planes(d), con = new Set(r.segun.flatMap((s) => s.con));
+  const van = planes(d), banco = losDelBanco(d), con = new Set(r.segun.flatMap((s) => s.con));
   return { dias, pago: r.pago, tope: d.saca.oficial?.importe ?? Math.max(0, ...d.saca.lineas.map((l) => l.importe ?? 0)),
     maquinas: [...con].sort().map((m) => ({ maquina: m, dia: van.filter((x) => x.maquina === m).map((x) => dia(x.cuando)).sort().at(-1) ?? null })),
-    pagos: (d.pagos ?? []).filter((p) => !p.pagado && p.con !== 'aparte' && p.vence && p.importe != null && dia(p.vence) <= r.pago).map((p) => ({ clave: clavePago(p), texto: p.texto, importe: p.importe, vence: dia(p.vence) })) };
+    pagos: (d.pagos ?? []).filter((p) => !p.pagado && p.con !== 'aparte' && p.vence && p.importe != null && dia(p.vence) <= r.pago && !banco.has(p)).map((p) => ({ clave: clavePago(p), texto: p.texto, importe: p.importe, vence: dia(p.vence) })) };
 }
 // `menos`: cuánto menos se pide. `entra` y `sale`: otro dinero, hoy. `recoge`: { máquina: día | 'no' }. `aplaza`: { clave del pago: día | 'despues' }.
 // `preve(maquina, dia)`: la previsión de aquí, si la hay. Sin ella no se inventa: cuenta cero y se dice en `faltan`.
@@ -57,7 +62,8 @@ export function probar(d, { menos = 0, entra = 0, sale = 0, recoge = {}, aplaza 
   const x = structuredClone(d), faltan = new Set();
   if (menos) { const s = x.saca.oficial ?? x.saca.lineas.reduce((a, l) => ((l.importe ?? 0) > (a.importe ?? 0) ? l : a)); s.importe -= Math.min(menos, s.importe); }
   if (entra) (x.entradas ??= []).push({ cuando: `${d.ahora}:59`, texto: 'De la prueba', importe: entra, estado: 'prueba', en: 'caja' });
-  for (const p of x.pagos ?? []) { const f = !p.pagado && aplaza[clavePago(p)]; if (f) p.vence = f === 'despues' ? sumarDias(d.saca.pago > dia(d.ahora) ? d.saca.pago : dia(d.ahora), 1) : f; }
+  const banco = losDelBanco(x);
+  for (const p of x.pagos ?? []) { const f = !p.pagado && !banco.has(p) && aplaza[clavePago(p)]; if (f) p.vence = f === 'despues' ? sumarDias(d.saca.pago > dia(d.ahora) ? d.saca.pago : dia(d.ahora), 1) : f; }
   if (sale) (x.pagos ??= []).push({ texto: 'De la prueba', importe: sale, vence: dia(d.ahora), con: 'cuenta' });
   for (const [m, f] of Object.entries(recoge)) {
     if (!f) continue;

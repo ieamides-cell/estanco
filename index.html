@@ -63,22 +63,32 @@
   </form>
 </main>
 
-<main id="principal" hidden>
-  <section class="grande">
-    <div class="mandos"><button id="tapar" type="button"></button><button id="letra" type="button"></button><button id="oscuro" type="button"></button></div>
-    <p id="titulo"></p>
+<main id="principal" data-ve="inicio" hidden>
+  <header id="cabeza" hidden><button id="volver" type="button" aria-label="Volver a Inicio">‹</button><h1 id="nombrePantalla"></h1></header>
+  <section class="grande" data-p="inicio">
+    <div class="mandos"><p id="cuando"><span id="titulo"></span><span id="dias"></span></p><button id="tapar" type="button"></button></div>
     <p id="cifra"></p>
     <p id="cifra2"></p>
-    <p id="sin"></p>
-    <p id="ritmo"></p>
-    <ul id="segun"></ul>
     <button id="actualizar" type="button" hidden>Actualizar</button>
     <p id="avisoActualizar" class="aviso bien" role="status"></p>
     <button id="ponerFalta" type="button" hidden>Poner lo que falta</button>
     <p id="recuperado" class="aviso bien" role="status"></p>
     <p class="nota"><span id="fecha"></span> · <span id="estado" role="status"></span></p>
+    <details id="masCifra">
+      <summary>Más detalle</summary>
+      <p id="sin"></p>
+      <p id="ritmo"></p>
+      <ul id="segun"></ul>
+    </details>
   </section>
-  <form id="formCambiada" data-aviso="avisoCambiada" hidden>
+  <nav id="accesos" data-p="inicio" aria-label="Lo primero">
+    <button type="button" id="accesoPlan" data-ir="plan" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M8 19h7a3.500 3.500 0 0 0 0-7H9a3.500 3.500 0 0 1 0-7h7"/></svg><span id="dicePlan"></span><small id="notaPlan"></small></button>
+    <button type="button" id="accesoHoy" data-ir="hoy" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6l1.500 1.500L8 5M4 12l1.500 1.500L8 11M4 18l1.500 1.500L8 17M12 6h8M12 12h8M12 18h8"/></svg><span>Lo de hoy</span><small id="notaHoy"></small></button>
+    <button type="button" data-ir="ticket"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.500"/></svg><span>Subir un ticket</span><small>Con una foto</small></button>
+    <button type="button" id="accesoAvisos" data-ir="avisos" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 17V11a6 6 0 0 1 12 0v6l2 2H4zM10 21h4"/></svg><span id="diceAvisos"></span><small id="notaAvisos"></small></button>
+  </nav>
+  <p id="vacia" class="nota" hidden>Todavía no hay nada que enseñar aquí.</p>
+  <form id="formCambiada" data-p="inicio" data-aviso="avisoCambiada" hidden>
     <h2>La contraseña ha cambiado</h2>
     <p class="nota" id="diceCambiada"></p>
     <label for="claveCambiada">Contraseña nueva</label>
@@ -86,20 +96,33 @@
     <button type="submit">Seguir con la nueva</button>
     <p id="avisoCambiada" class="aviso" role="status"></p>
   </form>
-  <section class="hoja" id="margen" hidden><div id="filasMargen"></div></section>
-  <ul id="avisos" hidden></ul>
-  <section class="hoja" id="version" hidden><div id="filasVersion"></div></section>
-  <section class="hoja" id="persona" hidden><div id="filasPersona"></div></section>
-  <section class="hoja" id="gemelos" hidden><div id="filasGemelos"></div></section>
-  <section class="hoja" id="compartido" hidden>
+  <section class="hoja" id="margen" data-p="plan" hidden><div id="filasMargen"></div></section>
+  <section class="hoja" id="plan" data-p="plan" hidden>
+    <details>
+      <summary>Plan para llegar a la saca<small id="resumenPlan"></small></summary>
+      <div id="planMaquinas"></div>
+      <h3 id="planTituloPagos"></h3>
+      <p id="planNotaPagos" class="nota">Marca solo los que sepas que pueden esperar a después de la saca. Es para mirarlo: no se guarda ni cambia ninguna fecha. Los que cobra el banco, o pueden ser un recibo suyo, no salen: se cobran igual.</p>
+      <div id="planCampos"></div>
+      <div id="planPagos" role="status"></div>
+      <h3 id="planTituloVender"></h3>
+      <div id="planVender" role="status"></div>
+    </details>
+  </section>
+  <p id="sinAvisos" class="hoja" data-p="avisos">No hay ningún aviso.</p>
+  <ul id="avisos" data-p="avisos" hidden></ul>
+  <section class="hoja" id="version" data-p="inicio" hidden><div id="filasVersion"></div></section>
+  <section class="hoja" id="persona" data-p="inicio" hidden><div id="filasPersona"></div></section>
+  <section class="hoja" id="gemelos" data-p="inicio" hidden><div id="filasGemelos"></div></section>
+  <section class="hoja" id="compartido" data-p="inicio" hidden>
     <p id="textoCompartido"></p>
     <div class="botones"><button id="meterCompartido" type="button" class="corto">Meter en la aplicación</button><button id="quitarCompartido" type="button" class="corto">No, quitarlo</button></div>
   </section>
-  <section class="hoja" id="medias" hidden>
+  <section class="hoja" id="medias" data-p="inicio" hidden>
     <p id="textoMedias"></p>
     <div class="botones"><button id="seguirMedias" type="button" class="corto">Seguir contando</button><button id="quitarMedias" type="button" class="corto">Quitarlo</button></div>
   </section>
-  <section class="hoja" id="hoy" hidden>
+  <section class="hoja" id="hoy" data-p="hoy" hidden>
     <h2 class="linea"><span>Lo de hoy</span><span id="resumenHoy"></span></h2>
     <progress id="barraHoy" value="0" max="1" aria-label="Cosas hechas hoy"></progress>
     <ul id="filasHoy"></ul>
@@ -115,19 +138,25 @@
       <p id="avisoParte" class="nota" role="status"></p>
     </details>
   </section>
-  <section class="hoja" id="desde" hidden>
+  <section class="hoja" id="desde" data-p="dinero" hidden>
     <details>
       <summary>Por qué ha cambiado la cifra<small id="resumenDesde"></small></summary>
       <div id="filasDesde"></div>
     </details>
   </section>
-  <section class="hoja" id="motor" hidden>
+  <section class="hoja" id="motor" data-p="dinero" hidden>
     <details>
       <summary>Han cambiado las previsiones<small id="resumenMotor"></small></summary>
       <div id="filasMotor"></div>
     </details>
   </section>
-  <section class="hoja" id="donde" hidden>
+  <section class="hoja" id="cuenta" data-p="dinero">
+    <details>
+      <summary>La cuenta de la saca<small id="resumenCuenta">Lo que hay, lo que entra y lo que sale</small></summary>
+      <div id="lineas"></div>
+    </details>
+  </section>
+  <section class="hoja" id="donde" data-p="dinero" hidden>
     <details>
       <summary>Cuánto tiene que haber y dónde<small id="resumenDonde"></small></summary>
       <div id="filasDonde"></div>
@@ -138,7 +167,7 @@
       <p id="avisoDonde" class="nota" role="status"></p>
     </details>
   </section>
-  <section class="hoja" id="camino" hidden>
+  <section class="hoja" id="camino" data-p="dinero" hidden>
     <details>
       <summary>El dinero, día a día<small id="resumenCamino"></small></summary>
       <p id="notaCamino" class="nota">Lo que habrá al acabar cada día, con el efectivo y el banco juntos y sin el cambio que no se toca. Lo de las máquinas cuenta el día que se recoge. Toca un día para ver qué entra y qué sale.</p>
@@ -146,20 +175,21 @@
       <div id="filasCamino"></div>
     </details>
   </section>
-  <section class="hoja" id="ensayo" hidden>
+  <section class="hoja" id="ensayo" data-p="dinero" hidden>
     <details>
       <summary>¿Y si…?<small id="resumenEnsayo"></small></summary>
       <form id="formEnsayo" class="dentro" novalidate>
         <div id="saleEnsayo" role="status"></div>
         <div id="camposEnsayo"></div>
+        <p id="notaEnsayo" class="nota" hidden>Los pagos que cobra el banco no salen: aplazarlos aquí no para el cobro. Si el banco cambia uno, ponle aquí la fecha nueva en «Otros pagos».</p>
       </form>
     </details>
   </section>
-  <form id="formApunte" data-aviso="avisoApunte" hidden>
+  <form id="formApunte" data-p="apuntar" data-aviso="avisoApunte" hidden>
     <details>
       <summary>Apuntar la caja de un turno</summary>
       <div class="dos">
-        <div><label for="turno">Turno</label><select id="turno"></select></div>
+        <div><label for="turno">Turno</label><select id="turno" data-elige></select></div>
         <div><label for="importe">Efectivo contado</label>
           <input id="importe" inputmode="decimal" autocomplete="off" placeholder="640,50" required></div>
       </div>
@@ -173,21 +203,14 @@
       <p id="avisoApunte" class="aviso" role="status"></p>
     </details>
   </form>
-  <section class="hoja" id="difs" hidden>
+  <section class="hoja" id="difs" data-p="dinero" hidden>
     <details>
       <summary>Diferencias de caja<small id="resumenDifs"></small></summary>
       <p class="nota">Lo contado menos lo que dice el cierre de Strator, turno a turno. Es solo para mirarlo: la cuenta de la saca usa lo contado.</p>
       <div id="filasDifs"></div>
     </details>
   </section>
-  <section class="hoja" id="ultimo" hidden>
-    <details>
-      <summary>Lo último apuntado<small id="resumenUltimo"></small></summary>
-      <p class="nota">Quién ha apuntado qué y desde dónde, en las dos últimas semanas. Para cambiar algo, ve a «Poner datos a mano».</p>
-      <ul id="filasUltimo"></ul>
-    </details>
-  </section>
-  <section class="hoja" id="agenda" hidden>
+  <section class="hoja" id="agenda" data-p="mas" hidden>
     <details>
       <summary>Próximos días<small id="resumenAgenda"></small></summary>
       <ul id="choques" class="ojo" hidden></ul>
@@ -199,37 +222,37 @@
       <div id="pasosTelefono" role="status"></div>
     </details>
   </section>
-  <section class="hoja" id="semana" hidden>
+  <section class="hoja" id="semana" data-p="ventas" hidden>
     <details>
       <summary>Cómo van las ventas<small id="resumenSemana"></small></summary>
       <div id="filasSemana"></div>
     </details>
   </section>
-  <section class="hoja" id="deja" hidden>
+  <section class="hoja" id="deja" data-p="ventas" hidden>
     <details>
       <summary>Qué productos dejan más dinero<small id="resumenDeja"></small></summary>
       <div id="filasDeja"></div>
     </details>
   </section>
-  <section class="hoja" id="maquinas" hidden>
+  <section class="hoja" id="maquinas" data-p="ventas" hidden>
     <details>
       <summary>Qué queda en las máquinas<small id="resumenMaquinas"></small></summary>
       <div id="filasMaquinas"></div>
     </details>
   </section>
-  <section class="hoja" id="gastos" hidden>
+  <section class="hoja" id="gastos" data-p="ventas" hidden>
     <details>
       <summary>Gastos del estanco y de casa<small id="resumenGastos"></small></summary>
       <div id="filasGastos"></div>
     </details>
   </section>
-  <section class="hoja" id="libro" hidden>
+  <section class="hoja" id="libro" data-p="ventas" hidden>
     <details>
       <summary>Ventas, banco y facturas de Logista<small id="resumenLibro"></small></summary>
       <div id="filasLibro"></div>
     </details>
   </section>
-  <section class="hoja" id="tickets">
+  <section class="hoja" id="tickets" data-p="apuntar">
     <details>
       <summary>Subir un ticket<small id="resumenTickets" class="duda"></small></summary>
       <div class="dos" id="cogerTicket">
@@ -259,7 +282,7 @@
       <p id="diceTickets" class="nota"></p>
     </details>
   </section>
-  <section class="hoja" id="mano" hidden>
+  <section class="hoja" id="mano" data-p="apuntar" hidden>
     <details id="detalleMano">
       <summary>Poner datos a mano<small id="resumenMano" class="duda"></small></summary>
       <div class="quien">
@@ -271,7 +294,14 @@
       <div id="filasMano"></div>
     </details>
   </section>
-  <section class="hoja" id="actuales" hidden>
+  <section class="hoja" id="ultimo" data-p="apuntar" hidden>
+    <details>
+      <summary>Lo último apuntado<small id="resumenUltimo"></small></summary>
+      <p class="nota">Quién ha apuntado qué y desde dónde, en las dos últimas semanas. Para cambiar algo, ve a «Poner datos a mano».</p>
+      <ul id="filasUltimo"></ul>
+    </details>
+  </section>
+  <section class="hoja" id="actuales" data-p="mas" hidden>
     <details>
       <summary><span id="tituloActuales">Números de los Excel</span><small id="resumenActuales" class="duda"></small></summary>
       <p id="diceActuales"></p>
@@ -285,7 +315,7 @@
       </div>
     </details>
   </section>
-  <section class="hoja" id="entrada" hidden>
+  <section class="hoja" id="entrada" data-p="mas" hidden>
     <details>
       <summary id="entradaTitulo">Meter los archivos de la mañana</summary>
       <p id="entradaNota" class="nota" hidden></p>
@@ -305,14 +335,17 @@
       <ul id="leidos"></ul>
     </details>
   </section>
-  <section id="lineas"></section>
-  <section class="hoja" id="guia">
+  <section class="hoja" id="aspecto" data-p="mas">
+    <h2>Cómo se ve</h2>
+    <div class="botones"><button id="letra" type="button" class="corto"></button><button id="oscuro" type="button" class="corto"></button></div>
+  </section>
+  <section class="hoja" id="guia" data-p="mas">
     <details>
       <summary>¿Cómo se hace?<small id="resumenGuia">Lo de cada día, paso a paso</small></summary>
       <div id="filasGuia"></div>
     </details>
   </section>
-  <section class="hoja" id="conexion" hidden>
+  <section class="hoja" id="conexion" data-p="mas" hidden>
     <details>
       <summary>Conexión con los demás aparatos<small id="resumenConexion" class="duda"></small></summary>
       <p id="diceConexion"></p>
@@ -339,7 +372,7 @@
       <p id="avisoConexion" class="aviso" role="status"></p>
     </details>
   </section>
-  <section class="hoja" id="aparatos">
+  <section class="hoja" id="aparatos" data-p="mas">
     <details>
       <summary>Aparatos y contraseña<small id="resumenAparatos" class="duda"></small></summary>
       <ul id="listaAparatos" class="puestos"></ul>
@@ -353,7 +386,7 @@
       <div id="sitioAparatos"></div>
     </details>
   </section>
-  <section class="hoja" id="respaldo">
+  <section class="hoja" id="respaldo" data-p="mas">
     <details>
       <summary>Copia de seguridad y Excel<small id="resumenCopia" class="duda"></small></summary>
       <p id="diceCopia"></p>
@@ -371,14 +404,14 @@
       <p id="avisoCopia" class="aviso" role="status"></p>
     </details>
   </section>
-  <p id="cuantos" class="nota"></p>
-  <button id="cerrar" type="button" class="suave">Cerrar con llave</button>
-  <nav id="barra" aria-label="Lo que más se usa">
+  <p id="cuantos" data-p="mas" class="nota"></p>
+  <button id="cerrar" data-p="mas" type="button" class="suave">Cerrar con llave</button>
+  <nav id="barra" aria-label="Pantallas">
     <button type="button" data-ir="inicio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg>Inicio</button>
-    <button type="button" data-ir="caja"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v11H3z"/><circle cx="12" cy="12.500" r="2.600"/></svg>Caja</button>
-    <button type="button" data-ir="ticket"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg>Ticket</button>
-    <button type="button" data-ir="archivos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m-4 4l4-4 4 4"/><path d="M4 14v6h16v-6"/></svg>Archivos</button>
-    <button type="button" data-ir="mano"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4L16 5l3 3L8 19z"/></svg>A mano</button>
+    <button type="button" data-ir="dinero"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v11H3z"/><circle cx="12" cy="12.500" r="2.600"/></svg>Dinero</button>
+    <button type="button" data-ir="apuntar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4L16 5l3 3L8 19z"/></svg>Apuntar</button>
+    <button type="button" data-ir="ventas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V4M19 20v-6"/></svg>Ventas</button>
+    <button type="button" data-ir="mas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>Más</button>
   </nav>
 </main>
 <script type="module" src="app.js"></script>

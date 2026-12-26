@@ -146,10 +146,13 @@ export function conRecibos(d, lecturas, ls) {
   const seguro = (q, quien) => { const t = plano(`${q.texto} ${q.banco ?? ''}`); return cual(t) === suya(quien) || (suya(quien) === 'Retail' && /distribuci ?o?n integral/.test(t)); };
   // Lo apuntado para después de la saca no puede quitar una factura de antes: ese dinero hay que tenerlo el día de la saca.
   const paga = d.saca?.pago ? dia(d.saca.pago) : null, tarde = (q, f) => Boolean(paga && !q.pagado && q.vence && f <= paga && dia(q.vence) > paga);
+  // Apuntado con su fecha: se queda como está y resta igual, pero lo cobra el banco.
+  const delBanco = (p, dudoso = false) => { if (p.pagado || p.recibo) return; const q = { ...p, cargo: true, ...(dudoso ? { cargoDudoso: true } : {}) }; pagos[pagos.indexOf(p)] = q; if (usado.has(p)) usado.add(q); };
   const puesto = (i, f, quien, como) => { const p = pagos.find((q) => q.importe === i && libre(q, f) && !tarde(q, f) && nombra(q, quien)); if (!p) return false;
     usado.add(p); if (!seguro(p, quien)) avisos.push(`${p.texto}, de ${euros(i)}: entiendo que es la factura de ${quien} que vence el ${corta(f)} y la cuento una sola vez. Si es otra cosa, dilo en el nombre`);
     // El recibo que el banco tiene pendiente llega sin fecha y no resta: se le pone la de la factura.
     if (p.recibo && !p.vence && !p.pagado) pagos[pagos.indexOf(p)] = { ...p, texto: `${como}, pendiente en el banco`, vence: f, con: p.con ?? 'cuenta', domiciliado: true };
+    else delBanco(p);
     return true; };
   for (const [, todas] of [...Map.groupBy(fs, (f) => `${f.vence}|${f.quien}`)].sort()) {
     const [{ vence, quien }] = todas, todo = suma(todas.map((f) => f.importe)); if (todo <= 0) continue;
@@ -160,7 +163,7 @@ export function conRecibos(d, lecturas, ls) {
     if (faltan.length === g.length && g.length > 1 && puesto(todo, vence, quien, `${quien}, ${g.length} facturas del ${corta(vence)}`)) continue;
     // Apuntado con su nombre y casi su día, pero con otro importe: es lo mismo, no se resta dos veces y no se elige (S22).
     const otro = faltan.length && pagos.find((q) => libre(q, vence) && q.importe != null && q.importe !== suma(faltan.map((f) => f.importe)) && !faltan.some((f) => f.importe === q.importe) && plano(q.texto).includes(plano(quien).split(' ').at(-1)));
-    if (otro) { usado.add(otro); const i = suma(faltan.map((f) => f.importe)); avisos.push(`${otro.texto}: está puesto en ${euros(otro.importe)} y la factura dice ${euros(i)}. No elijo`); dudas.push(`Cuánto es ${otro.texto}`); continue; }
+    if (otro) { usado.add(otro); const i = suma(faltan.map((f) => f.importe)); avisos.push(`${otro.texto}: está puesto en ${euros(otro.importe)} y la factura dice ${euros(i)}. No elijo`); dudas.push(`Cuánto es ${otro.texto}`); delBanco(otro); continue; }
     const junto = faltan.length > 1 && pagos.find((q) => q.importe === suma(faltan.map((f) => f.importe)) && libre(q, vence)); let dicho = false;
     for (const f of faltan) {
       const pasa = (estado) => aparte.push({ texto: nombre(f), importe: f.importe, estado: `vencía el ${corta(vence)} y ${estado}: no está restada` });
@@ -170,7 +173,7 @@ export function conRecibos(d, lecturas, ls) {
       // El saldo es de después del cobro y los movimientos no llegan: ese dinero ya no está en el saldo.
       if (saldo && saldo > sumarDias(vence, 4) && (!hasta || hasta < sumarDias(vence, 4))) { pasa(`el saldo del banco es del ${corta(saldo)}, así que la doy por cobrada`); continue; }
       const igual = pagos.find((q) => q.importe === f.importe && libre(q, vence)), otroCargo = parecido(f.importe, vence);
-      if (igual ?? (!dicho && junto)) { const q = igual || junto; dicho = true; avisos.push(`${q.texto} y ${igual ? nombre(f) : `las ${faltan.length} facturas de ${quien} del ${corta(vence)}`} tienen el mismo importe y casi la misma fecha. No sé si son lo mismo. ${tarde(q, vence) ? 'Para esta saca solo resto la factura, porque lo apuntado es para después. Si son lo mismo, quita lo apuntado' : !q.vence && !q.pagado ? 'Solo resto la factura: al recibo le falta la fecha. Si es otra cosa, pónsela' : q.con === 'aparte' ? 'Solo resto la factura: lo otro va con otro dinero. Si son lo mismo, pon «Logista» en el nombre' : q.pagado ? 'La factura sigue restando. Si es lo que ya está pagado, pon «Logista» en el nombre' : 'Resto los dos. Solo si son lo mismo, pon «Logista» en el nombre de lo apuntado'}`); }
+      if (igual ?? (!dicho && junto)) { const q = igual || junto; dicho = true; avisos.push(`${q.texto} y ${igual ? nombre(f) : `las ${faltan.length} facturas de ${quien} del ${corta(vence)}`} tienen el mismo importe y casi la misma fecha. No sé si son lo mismo. ${tarde(q, vence) ? 'Para esta saca solo resto la factura, porque lo apuntado es para después. Si son lo mismo, quita lo apuntado' : !q.vence && !q.pagado ? 'Solo resto la factura: al recibo le falta la fecha. Si es otra cosa, pónsela' : q.con === 'aparte' ? 'Solo resto la factura: lo otro va con otro dinero. Si son lo mismo, pon «Logista» en el nombre' : q.pagado ? 'La factura sigue restando. Si es lo que ya está pagado, pon «Logista» en el nombre' : 'Resto los dos. Solo si son lo mismo, pon «Logista» en el nombre de lo apuntado'}`); delBanco(q, true); }
       if (otroCargo) avisos.push(`${nombre(f)}: el ${corta(otroCargo.dia)} el banco cobró un recibo del mismo importe, pero no pone que sea de Logista. La sigo restando`);
       pagos.push({ texto: nombre(f), importe: f.importe, vence, con: 'cuenta', domiciliado: true });
     }

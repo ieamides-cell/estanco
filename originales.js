@@ -140,11 +140,14 @@ export async function recuperar({ carpeta, drive, llaveDe, dice = () => {}, sigu
 
 // ---- Lo que se dice
 // Si falla un día no se dice nada: se prueba otra vez solo. Con tres días sin copia, sí.
-export function diceMios(t, ahora) {
+// `enMarcha`: se está copiando ahora mismo. Si falla, se dice desde el primer día; en rojo, solo cuando ya son varios.
+export function diceMios(t, ahora, enMarcha = false) {
+  if (enMarcha) return { texto: 'Copiando a Drive los archivos de cada día. Puedes seguir usando la aplicación.', mal: false };
   if (!t?.cuando && !t?.desde) return { texto: '', mal: false };
   const tarde = ahora - (t.cuando ?? t.desde) > TARDE, xs = [];
   if (t.cuando) xs.push(`Los archivos de cada día van solos a Drive, cerrados. Hay ${t.total === 1 ? '1 guardado' : `${t.total} guardados`}. Comprobado el ${fecha(new Date(t.cuando).toISOString())}.`);
   if (tarde) xs.push(`Hace ${Math.floor((ahora - (t.cuando ?? t.desde)) / 864e5)} días que no se pueden copiar a Drive los archivos de cada día. Díselo a Claude.`);
+  else if (t.desde) xs.push('La última vez no se han podido copiar a Drive los archivos de cada día. Se prueba otra vez sola.');
   if (t.faltan?.length) xs.push(`${t.faltan.length === 1 ? `«${t.faltan[0]}» no está, no se puede leer o ha cambiado` : `${t.faltan.length} archivos no están, no se pueden leer o han cambiado, como «${t.faltan[0]}»`} en la carpeta del ordenador. Díselo a Claude.`);
   return { texto: xs.join(' '), mal: tarde || Boolean(t.faltan?.length) };
 }

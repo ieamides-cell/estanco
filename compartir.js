@@ -1,5 +1,6 @@
 // Lo que llega con el botón «Compartir» del móvil: una foto va a los tickets; un archivo, a los de la mañana.
 // Espera en este aparato a que se ponga la contraseña. Al recogerlo se borra, y a la hora también.
+import { traer } from './pantallas.js';
 const SITIO = 'estanco-compartido', HORA = 3600000, $ = (id) => document.getElementById(id);
 export const borrarCompartido = () => caches.delete(SITIO).catch(() => {});
 
@@ -28,6 +29,6 @@ export async function atenderCompartido({ ticket, meter }) {
     const sueltos = xs.filter((f) => /\.pdf$/i.test(f.name) && res?.some((r) => r.archivo === f.name && r.estado === 'desconocido')); if (sueltos.length) ticket(sueltos);
   };
   $('quitarCompartido').onclick = olvidarCompartido;
-  if (!fotos.length) $('compartido').scrollIntoView({ block: 'center' });
+  if (!fotos.length) traer($('compartido'), 'center');
   return true;
 }

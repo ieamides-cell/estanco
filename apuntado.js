@@ -19,6 +19,8 @@ const QUE = {
   fiesta: (x, k) => [`la fiesta${del(k[0])}`, null],
   distintos: () => ['que dos apuntes parecidos son distintos', null],
   bizum: (x, k) => [`un Bizum${del(k[0])}: ${x.clase === 'fuera' ? 'no' : 'sí'} es una venta`, Number(k[1])],
+  entro: (x, k) => [`de dónde salió lo que entró en el banco${del(k[0])}`, Number(k[1])],
+  visto: () => ['que un recibo del banco ya está pagado', null],
 };
 export const dice = (clave, datos) => { const [tipo, ...k] = clave.split('|'); return (datos && QUE[tipo]?.(datos, k)) ?? [nombreDe(clave), null]; };
 const DIAS = 14, SOLOS = ['super', 'calendario', 'actuales'];

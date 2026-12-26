@@ -5,6 +5,7 @@ import { juntar, loQueFalta } from './saca.js';
 import { abiertoAntes, festivo } from './mano.js';
 import { sacasDe, deHoy } from './calendario.js';
 import { recienPagada } from './corte.js';
+import { camino, cobraElBanco, losDelBanco } from './camino.js';
 
 const semana = (f) => new Date(`${f}T12:00Z`).getUTCDay();
 
@@ -27,9 +28,15 @@ export function tareas({ d, r, apuntes = [], falta = null, v, cal }) {
     pon(`Contar la caja ${f === hoy ? 'de hoy' : f === sumarDias(hoy, -1) ? 'de ayer' : `del ${larga(f)}`}, ${t.nombre}`, c ? c.importe !== null : ya, c && c.importe === null ? 'Hay dos importes distintos' : !c && !ya && t === T.at(-1) && ['12-24', '12-31'].includes(f.slice(5)) ? 'Si esa tarde no se abrió, pon 0' : '', `caja ${f}|${t.nombre}`);
   }
   for (const x of d.recogidas ?? []) if (dia(x.cuando) === hoy) pon(x.junta ? 'Recoger las máquinas' : `Recoger ${x.maquina}`, x.importe != null, x.importe != null && x.queda ? 'Solo una parte' : '', 'mueve');
+  const banco = losDelBanco(d);
   for (const p of d.pagos ?? []) {
+    if (p.variantes) { if (p.variantes.some((q) => q && (q.pagado ? dia(q.pagado) : q.vence && dia(q.vence)) <= hoy)) pon(`Aclarar el pago de ${p.texto}`, false, 'Hay dos datos distintos', 'pago'); continue; }
     if (p.pagado) { if (String(p.pagado).startsWith(hoy)) pon(`Pago de ${p.texto}`, true, 'Pagado hoy'); continue; }
     if (!p.vence || dia(p.vence) > hoy || p.domiciliado) continue; // lo domiciliado lo cobra el banco: no hay nada que hacer
+    // Lo que cobra el banco no se manda pagar: se comprueba. Y si puede ser eso o no, se aclara antes de pagar.
+    const cuando = dia(p.vence) < hoy ? `venció el ${corta(p.vence)}` : 'vence hoy', nota = [p.importe != null && euros(p.importe), cuando].filter(Boolean).join(', ');
+    if (cobraElBanco(p) && !p.cargoDudoso) { pon(`Comprobar en el banco el cobro de ${p.texto}`, false, `${nota}. Lo cobra el banco: no lo pagues aparte`, 'pago'); continue; }
+    if (banco.has(p)) { pon(`Aclarar si ${p.texto} lo cobra el banco`, false, `${nota}. Míralo antes de pagarlo: puede ser el mismo`, 'pago'); continue; }
     pon(`Pago de ${p.texto}`, false, [p.importe != null && euros(p.importe), dia(p.vence) < hoy ? `venció el ${corta(p.vence)}` : 'vence hoy'].filter(Boolean).join(', '), 'pago');
   }
   const lecturas = cal?.lecturas ?? [], sacas = sacasDe(lecturas);
@@ -50,7 +57,7 @@ export function tareas({ d, r, apuntes = [], falta = null, v, cal }) {
 export function manana({ d, cal = null }) {
   const m = sumarDias(dia(d.ahora), 1), propio = [], M = (s) => s[0].toUpperCase() + s.slice(1), paga = d.saca?.pago === m;
   for (const x of d.recogidas ?? []) if (dia(x.cuando) === m && x.importe == null) propio.push(`Recoger ${x.maquina}`);
-  for (const p of d.pagos ?? []) if (!p.pagado && p.vence && dia(p.vence) === m) propio.push(`${p.domiciliado ? 'El banco cobra' : 'Vence'} ${p.texto}${p.importe != null ? `, ${euros(p.importe)}` : ''}`);
+  for (const p of d.pagos ?? []) if (!p.variantes && !p.pagado && p.vence && dia(p.vence) === m) propio.push(`${p.domiciliado || (p.cargo && !p.cargoDudoso) ? 'El banco cobra' : 'Vence'} ${p.texto}${p.importe != null ? `, ${euros(p.importe)}` : ''}`);
   const suyo = cal ? deHoy(cal).filter((t) => t.startsWith('Mañana ')).map((t) => M(t.slice(7).replace(/\.$/, ''))).filter((t) => !paga || t !== 'Llega la saca') : [];
   return { propio, todo: [...(paga ? ['Se paga la saca'] : []), ...propio, ...suyo] };
 }
@@ -63,15 +70,28 @@ export function ritmo(d, r) {
   const previsto = van.reduce((s, p) => s + p.normal, 0); if (!previsto) return null;
   const hace = Math.max(0, previsto + r.normal), de = (f) => van.filter((p) => p.dia === f).reduce((s, p) => s + p.normal, 0), hoy = de(dia(d.ahora));
   const arriba = (x) => Math.ceil((hace * x) / previsto / 100) * 100; // en euros enteros, sin quedarse corto
-  return { hace, previsto, dias: new Set(van.map((p) => p.dia)).size, hoy: hoy ? { meta: arriba(hoy), previsto: hoy } : null, mas: Math.round((hace / previsto - 1) * 100) };
+  // Un pago de antes de la saca se cobra antes de vender ese día: lo que haga falta para él hay que venderlo en los días de antes, aunque para la saca baste con menos.
+  let antes = null, falta = null;
+  for (const x of camino(d, r)?.filas ?? []) {
+    if (x.saca || !(x.tSale.normal > 0)) continue;
+    const son = van.filter((p) => p.dia < x.dia), prev = son.reduce((s, p) => s + p.normal, 0), hay = prev - x.pronto.normal; if (hay <= 0) continue;
+    if (!prev) { falta ??= { dia: x.dia, importe: hay }; continue; }
+    if (hay / prev > Math.max(hace / previsto, antes ? antes.hace / antes.previsto : 0)) { const h = son.filter((p) => p.dia === dia(d.ahora)).reduce((s, p) => s + p.normal, 0); antes = { dia: x.dia, hace: hay, previsto: prev, dias: new Set(son.map((p) => p.dia)).size, hoy: h ? { meta: Math.ceil((hay * h) / prev / 100) * 100, previsto: h } : null, mas: Math.round((hay / prev - 1) * 100) }; }
+  }
+  return { ...(antes ? { antes } : {}), ...(falta ? { falta } : {}), hace, previsto, dias: new Set(van.map((p) => p.dia)).size, hoy: hoy ? { meta: arriba(hoy), previsto: hoy } : null, mas: Math.round((hace / previsto - 1) * 100) };
 }
 const redondo = (c) => euros(c).replace(/,00 €$/, '\u00a0€');
 export function diceRitmo(q) {
   if (!q) return '';
-  if (!q.hace) return 'Con lo que hay, la saca está cubierta sin vender nada más';
-  if (q.hoy) return q.mas > 0 ? `Para llegar, hoy hay que vender ${redondo(q.hoy.meta)} en la tienda. Se esperan ${redondo(Math.round(q.hoy.previsto / 100) * 100)}` : `Vendiendo hoy ${redondo(q.hoy.meta)} en la tienda, vas bien. Se esperan ${redondo(Math.round(q.hoy.previsto / 100) * 100)}`;
+  const sin = q.falta ? `Para los pagos del ${corta(q.falta.dia)} faltan ${euros(q.falta.importe)} antes de vender. ` : '';
+  if (q.antes) return `${sin}${frase(q.antes, `llegar a los pagos del ${corta(q.antes.dia)}, que son antes de la saca`)}${q.antes.hoy && q.antes.dias > 1 ? `. Es la parte de hoy: ${q.antes.dias === 2 ? 'queda 1 día más' : `quedan ${q.antes.dias - 1} días más`} de venta hasta entonces` : ''}`;
+  return sin + (q.hace ? frase(q, 'llegar') : 'Con lo que hay, la saca está cubierta sin vender nada más');
+}
+function frase(q, para) {
+  const vas = para === 'llegar' ? 'vas bien' : `llegas${para.slice(6)}`;
+  if (q.hoy) return q.mas > 0 ? `Para ${para}, hoy hay que vender ${redondo(q.hoy.meta)} en la tienda. Se esperan ${redondo(Math.round(q.hoy.previsto / 100) * 100)}` : `Vendiendo hoy ${redondo(q.hoy.meta)} en la tienda, ${vas}. Se esperan ${redondo(Math.round(q.hoy.previsto / 100) * 100)}`;
   const en = q.dias === 1 ? 'el día que queda' : `los ${q.dias} días que quedan`;
-  return q.mas > 0 ? `Para llegar, la tienda tiene que vender un ${q.mas} % más de lo previsto en ${en}` : q.mas < 0 ? `Vendiendo un ${-q.mas} % menos de lo previsto en ${en}, aún se llega` : `Hay que vender justo lo previsto en ${en}`;
+  return q.mas > 0 ? `Para ${para}, la tienda tiene que vender un ${q.mas} % más de lo previsto en ${en}` : q.mas < 0 ? `Vendiendo un ${-q.mas} % menos de lo previsto en ${en}, ${para === 'llegar' ? 'aún se llega' : vas}` : `${para === 'llegar' ? '' : `Para ${para}: `}Hay que vender justo lo previsto en ${en}`;
 }
 
 // El parte del día, en frases cortas: para leerlo, oírlo o mandarlo. `justo`: el día más justo, de `camino`.
