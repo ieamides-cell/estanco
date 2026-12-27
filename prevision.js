@@ -40,8 +40,11 @@ export function ventasMaquinas(lecturas) {
   return maquinas;
 }
 
+// El 24 y el 31 de diciembre son jornadas especiales de tienda (S16).
+// Para las máquinas se mantiene su calendario propio.
+const especial = f => ['12-24','12-31'].includes(f.slice(5));
 // Los cuatro últimos días iguales anteriores a `antes`, sin festivos ni apartados. Con menos de cuatro no hay previsión.
-export function mediaDe(ventas, cual, antes, fuera = () => false) {
+export function mediaDe(ventas, cual, antes, fuera = especial) {
   const dias = [];
   let f = sumarDias(antes, -1); while (semana(f) !== cual) f = sumarDias(f, -1);
   for (let k = 0; k < SEMANAS && dias.length < CUANTOS; k += 1, f = sumarDias(f, -7)) if (ventas.has(f) && !festivo(f) && !fuera(f)) dias.push({ dia: f, importe: ventas.get(f) });
@@ -50,7 +53,7 @@ export function mediaDe(ventas, cual, antes, fuera = () => false) {
 }
 
 // Cómo habría ido en los últimos días, usando para cada uno solo lo que se sabía antes.
-export function acierto(ventas, hoy, fuera = () => false, atras = 28) {
+export function acierto(ventas, hoy, fuera = especial, atras = 28) {
   const dias = [];
   for (let f = sumarDias(hoy, -atras); f < hoy; f = sumarDias(f, 1)) {
     if (!ventas.has(f) || festivo(f) || fuera(f)) continue;
@@ -62,7 +65,7 @@ export function acierto(ventas, hoy, fuera = () => false, atras = 28) {
 }
 
 // La media al lado del motor: lo que habría dicho cada uno y lo que se vendió. `puestas`: Map(día -> previsión del motor, puesta a mano a tiempo).
-export function comparar(ventas, puestas, fuera = () => false) {
+export function comparar(ventas, puestas, fuera = especial) {
   const dias = [...puestas].filter(([f]) => ventas.has(f) && !festivo(f) && !fuera(f)).map(([f, motor]) => ({ dia: f, real: ventas.get(f), motor, media: mediaDe(ventas, semana(f), f, fuera).normal })).filter((d) => d.media != null).sort((a, b) => a.dia.localeCompare(b.dia));
   const t = (k) => suma(dias.map((d) => d[k])), falla = (k) => (dias.length ? Math.round(suma(dias.map((d) => Math.abs(d[k] - d.real))) / dias.length) : 0);
   return { dias, cuantos: dias.length, vale: dias.length >= MINIMO, real: t('real'), motor: t('motor'), media: t('media'), falloMotor: falla('motor'), falloMedia: falla('media') };
@@ -75,7 +78,7 @@ export const aceptar = (de, antes = {}) => ({ ...antes, ...Object.fromEntries(Ob
 export function tabla(lecturas, ajustes, hoy, fuera = () => false, puestas = () => new Map()) {
   const { bien, mal } = ventasTienda(lecturas, ajustes), de = { tienda: bien, ...ventasMaquinas(lecturas) };
   return Object.fromEntries(Object.entries(de).filter(([, v]) => v.size).map(([q, v]) => {
-    const no = (f) => fuera(q, f), cuales = [1, 2, 3, 4, 5, 6, 0].filter((i) => q !== 'tienda' || !(ajustes.cerrado ?? []).includes(i));
+    const no = (f) => (q === 'tienda' && especial(f)) || fuera(q, f), cuales = [1, 2, 3, 4, 5, 6, 0].filter((i) => q !== 'tienda' || !(ajustes.cerrado ?? []).includes(i));
     return [q, { semana: Object.fromEntries(cuales.map((i) => [i, mediaDe(v, i, hoy, no)])), orden: cuales, acierto: acierto(v, hoy, no), compara: comparar(v, puestas(q), no), ...(q === 'tienda' ? { mal } : {}) }];
   }));
 }

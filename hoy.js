@@ -51,7 +51,8 @@ export function tareas({ d, r, apuntes = [], falta = null, v, cal }) {
   if (sacas.some((s) => s.pedido === hoy)) pon('Hacer el pedido de la saca', lecturas.some((l) => l.tipo === 'pedido' && dia(l.cuando) === hoy), 'Toca hoy, según el calendario de Logista');
   if (sacas.some((s) => s.entrega === hoy) && d.saca?.pago !== hoy && !(d.pagada && dia(d.pagada) === hoy)) pon('Apuntar la saca', false, 'Hoy llega, y no está puesto cuánto hay que pagar', 'saca');
   const sinCorte = r.incompleta.some((t) => t.startsWith('El corte cero'));
-  if (sinCorte) pon(`Hacer el corte cero de la saca pagada el ${corta(d.pagada)}`, false, 'Contar lo que ha quedado', 'corte');
+  if (d.revisarCorte) pon('Revisar las horas del pago y del corte cero', false, d.revisarCorte, 'corte');
+  else if (sinCorte) pon(`Hacer el corte cero de la saca pagada el ${corta(d.pagada)}`, false, 'Contar lo que ha quedado', 'corte');
   else if (d.saca && d.saca.pago <= hoy) {
     // El arqueo de antes de pagar es el que dice cuánto hay que pedir.
     pon('Contar el dinero antes de pagar', Boolean(d.recuento && !d.recuento.pagada && dia(d.recuento.cuando) === hoy), 'Te digo cuánto falta y con qué billetes pagar', 'arqueo');
@@ -91,8 +92,11 @@ export function ritmo(d, r) {
   return { ...(antes ? { antes } : {}), ...(falta ? { falta } : {}), hace, previsto, dias: new Set(van.map((p) => p.dia)).size, hoy: hoy ? { meta: arriba(hoy), previsto: hoy } : null, mas: Math.round((hace / previsto - 1) * 100) };
 }
 const redondo = (c) => euros(c).replace(/,00 €$/, '\u00a0€');
-export function diceRitmo(q) {
-  if (!q) return '';
+export function diceRitmo(q, d, r) {
+  if (!q) {
+    const antigua = d?.saca && r?.sinCaja?.find(x=>x.dia<dia(d.ahora));
+    return antigua ? 'La meta de ventas queda pendiente de la caja del ' + corta(antigua.dia) : '';
+  }
   const sin = q.falta ? `Para los pagos del ${corta(q.falta.dia)} faltan ${euros(q.falta.importe)} antes de vender. ` : '';
   if (q.antes) return `${sin}${frase(q.antes, `llegar a los pagos del ${corta(q.antes.dia)}, que son antes de la saca`)}${q.antes.hoy && q.antes.dias > 1 ? `. Es la parte de hoy: ${q.antes.dias === 2 ? 'queda 1 día más' : `quedan ${q.antes.dias - 1} días más`} de venta hasta entonces` : ''}`;
   return sin + (q.hace ? frase(q, 'llegar') : 'Con lo que hay, la saca está cubierta sin vender nada más');
@@ -113,7 +117,7 @@ export function parte({ d, r, xs = [], justo = null, cal = null, motor = null })
   if (r.incompleta.length) { t.push(`Todavía no se puede decir cuánto falta. No se sabe: ${loQueFalta(r.incompleta)}.`); paraLuego(); }
   else {
     t.push(`${M(cuanto(r.normal))}${r.poco !== r.normal ? `, y si se vende poco, ${cuanto(r.poco)}` : ''}.`);
-    const q = diceRitmo(ritmo(d, r)); if (q) t.push(`${q}.`);
+    const q = diceRitmo(ritmo(d, r),d,r); if (q) t.push(`${q}.`);
     paraLuego();
     if (justo) t.push(`El día más justo es el ${larga(justo.dia)}, con ${euros(justo.importe)}.`);
   }

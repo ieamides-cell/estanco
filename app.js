@@ -56,7 +56,19 @@ const tipoAparato = () => (/Android|iPhone|Mobile/.test(navigator.userAgent) ? '
 let soltar = null;
 const cerrojo = () => new Promise((ok) => {
   if (soltar || !navigator.locks) { ok(true); return; }
-  navigator.locks.request('estanco', { ifAvailable: true }, (l) => (l ? new Promise((r) => { soltar = r; ok(true); }) : ok(false))).catch(() => ok(true));
+  // El navegador puede resolver la promesa de la ventana anterior un poco
+  // antes de hacer efectivo el relevo. Esperar turno sin quitarle nada a otra.
+  const cancelar = new AbortController();
+  const reloj = setTimeout(() => cancelar.abort(), 900);
+  const liberado = navigator.locks.request('estanco', { signal:cancelar.signal }, l => {
+    clearTimeout(reloj);
+    if (!l) return ok(false);
+    return new Promise(fin => {
+      // La siguiente apertura espera la liberación efectiva de esta ventana.
+      soltar = () => { fin(); return liberado; };
+      ok(true);
+    });
+  }).catch(() => { clearTimeout(reloj); ok(false); });
 });
 const DOS = 'La aplicación ya está abierta en otra ventana de este aparato. Ciérrala y prueba otra vez';
 
@@ -67,8 +79,9 @@ const aviso = (id, t = '', bien = false) => { $(id).textContent = t; $(id).class
 // contraseña mientras algo espera su turno, se cierra ya con la nueva, aunque la pantalla se haya bloqueado.
 let fila1 = Promise.resolve(), cierre = null;
 const enFila = (hacer) => { const p = fila1.then(hacer); fila1 = p.catch(() => {}); return p; };
+const sesion = () => cierre ??= { maestra, llave, aparato, leidos: new Set(), protegidos: new Set() };
 function guardarMia() {
-  const c = mia, s = cierre ??= { maestra, llave, aparato };
+  const c = mia, s = sesion();
   c.vez += 1; c.guardado = new Date().toISOString();
   return enFila(async () => almacen.guardarCaja(await cerrarCaja(s.maestra, s.llave, s.aparato, c)));
 }
@@ -124,15 +137,85 @@ async function quedarFuera() {
     if (propia) await puerta.llevar(propia).catch(() => {});
     await almacen.vaciar(); await borrarCompartido();
   });
-  bloquear(); await puerta.olvidar(); aparato = llave = null; pintarEntrada(); ver('inicio');
+  bloquear(false); await puerta.olvidar(); aparato = llave = null; pintarEntrada(); ver('inicio');
   aviso('avisoUnir', 'Este aparato se ha dejado fuera desde otro. Los datos que tenía se han borrado');
+}
+
+function pedirDescarte(s, k, motivo, alCambiar = false) {
+  if (s !== cierre || document.getElementById('decisionBorrador')) return Promise.resolve(false);
+  const nombre = k === 'mediaCaja' ? 'la caja a medias' : 'el recuento a medias';
+  const d = el('dialog'), titulo = el('h2','', 'Revisar ' + nombre);
+  d.id = 'decisionBorrador'; titulo.id = 'queBorrador'; d.setAttribute('aria-labelledby',titulo.id);
+  d.style.cssText = 'max-width:min(26rem,92vw);border:0;border-radius:16px;padding:20px;box-sizing:border-box';
+  const accion = el('button','',alCambiar ? 'Descartar y seguir' : 'Descartar este borrador');
+  const cancelar = el('button','',alCambiar ? 'Conservar y cancelar el cambio' : 'Conservar el borrador');
+  const texto = el('p','',motivo + '. Las cajas y los recuentos ya guardados se conservan.');
+  accion.type = cancelar.type = 'button'; cancelar.autofocus = true;
+  accion.id = 'descartarPrimero'; cancelar.id = 'conservarBorrador';
+  cancelar.onclick = () => d.close();
+  accion.onclick = () => {
+    texto.textContent = 'Se perderá solo ' + nombre + ' de este aparato. No se podrá recuperar.';
+    accion.textContent = 'Sí, descartar ' + nombre;
+    accion.id = 'confirmarDescarte'; accion.onclick = () => d.close('si');
+    cancelar.focus();
+  };
+  return new Promise(resolve => {
+    d.onclose = () => { d.remove(); resolve(d.returnValue === 'si' && s === cierre); };
+    d.append(titulo,texto,cancelar,accion); document.body.append(d); d.showModal();
+  });
+}
+
+async function revisarProtegido(s,k,x,motivo) {
+  if (s !== cierre) return;
+  s.protegidos.add(k);
+  if (!x || !await pedirDescarte(s,k,motivo)) {
+    if (s === cierre) aviso('recuperado', motivo + '. Se conserva aquí. Hasta revisarlo no se guardará otro borrador de ese tipo');
+    return;
+  }
+  try {
+    await enFila(async () => {
+      if (s !== cierre) return;
+      await almacen.descartarBorrador(k,x,s.llave.familia);
+      s.protegidos.delete(k); s.leidos.add(k);
+    });
+    if (s === cierre) aviso('recuperado', 'Borrador descartado. Ya puedes dejar otro a medias', true);
+  } catch {
+    if (s === cierre) aviso('recuperado', 'No se ha podido descartar el borrador. Vuelve a abrir la aplicación para revisarlo');
+  }
 }
 
 // Pasa todo lo de este aparato a otra contraseña, de una vez. `yo` cambia si vuelve uno que se había dejado fuera.
 async function mudarse(n, yo = aparato) {
-  const m = maestra, dentro = { mia, otras }, s = cierre ??= { maestra, llave, aparato }, antes = familia.fuera;
+  const m = maestra, dentro = { mia, otras }, s = sesion(), antes = familia.fuera;
   await enFila(async () => {
-    await almacen.mudar(await recerrar({ ...n, yo, ...dentro }), n.llave, yo);
+    // Al entrar directamente con la nueva todavía no se ha mostrado el formulario.
+    // Esperar las escrituras anteriores y preparar todo antes de abrir la transacción.
+    const cajas = await recerrar({ ...n, yo, ...dentro });
+    const borradores = tomarBorradores(s), originales = {}, descartes = [];
+    for (const k of ['medias', 'mediaCaja']) {
+      const x = originales[k] = await almacen.leerAjuste(k);
+      if (x == null) continue;
+      try {
+        const anterior = await saca(s.maestra, x, k);
+        JSON.parse(new TextDecoder().decode(anterior));
+        if (!Object.hasOwn(borradores, k)) borradores[k] = anterior;
+      } catch {
+        s.protegidos.add(k);
+        const motivo = k === 'mediaCaja' ? 'No puedo abrir el borrador de la caja' : 'No puedo abrir el borrador del recuento';
+        if (!await pedirDescarte(s,k,motivo,true)) {
+          throw Object.assign(new Error(motivo + '. Se conserva el borrador y aquí sigue la contraseña anterior'), { borrador:true });
+        }
+        borradores[k] = null; descartes.push(k);
+      }
+    }
+    const listos = await cerrarBorradores(n.maestra, borradores);
+    if (s !== cierre) throw Object.assign(new Error('Sesión cerrada. Vuelve a entrar'), {borrador:true});
+    try {
+      await almacen.mudar(cajas, n.llave, yo, listos, { originales, familia:s.llave.familia });
+    } catch {
+      throw Object.assign(new Error('No se pudo completar el cambio. Vuelve a entrar para comprobar los borradores'), {borrador:true});
+    }
+    for (const k of descartes) { s.protegidos.delete(k); s.leidos.add(k); }
     Object.assign(s, { maestra: n.maestra, llave: n.llave, aparato: yo }); llave = n.llave; aparato = yo;
   });
   if (maestra !== m) return; // se ha cerrado con llave mientras tanto
@@ -151,7 +234,8 @@ async function cambiarContrasena(ahora, nueva, fuera) {
     }
     const n = await cambiarLlave(ahora, llave, nueva, { fuera, quien: `«${nombreDe(mia)}»${mia.quien ? ` (${mia.quien})` : ''}`, cuando: new Date().toISOString() });
     if (!n) return 'La contraseña de ahora no es esa';
-    await mudarse(n); return null;
+    try { await mudarse(n); } catch (e) { if (e.borrador) return e.message; throw e; }
+    return null;
   });
   // La nueva ya vale aquí. Hasta que no se sube, los demás no se enteran.
   return fallo ? { fallo } : { subida: await ponerAlDia() || !puerta.hayAlmacen };
@@ -216,18 +300,25 @@ function resumenDeHoy(d, r) {
     return;
   }
   fila('Disponible',foto.total,'totalHoy');
-  for (const s of foto.sitios) fila(s.texto,s.importe,'lugarHoy');
+  for (const s of foto.sitios) {
+    const nombre = s.id.startsWith('banco ') ? s.texto.replace(/^Banco Banco /,'Banco ') : s.texto;
+    fila(nombre,s.importe,'lugarHoy');
+  }
 }
 async function pintar(estado) {
-  if (!maestra) return;
+  if (!maestra || !mia) return;
+  const apertura = mia, clave = maestra;
+  const cuando = await almacen.leerAjuste('alDia');
+  if (apertura !== mia || clave !== maestra) return;
   let d = datos();
   if (d && deVerdad() && rescateSinRevisar())
     d = { ...d, dudas:['La recuperación está pendiente de revisión', ...(d.dudas ?? [])] };
-  const cuando = await almacen.leerAjuste('alDia');
-  aviso('estado', estado ?? (!puerta.hayAlmacen ? 'Guardado solo en este aparato' : cuando ? `Al día a las ${new Date(cuando).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })}` : 'Sin poner al día todavía'));
+  const ultimaConexion = cuando && puerta.hayAlmacen ? new Date(cuando) : null;
+  const sincronizacion = ultimaConexion ? 'Última sincronización el ' + ultimaConexion.toLocaleDateString('es-ES') + ' a las ' + ultimaConexion.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }) : '';
+  aviso('estado', [estado, sincronizacion].filter(Boolean).join(' · ') || (puerta.hayAlmacen ? 'Sin poner al día todavía' : 'Guardado solo en este aparato'));
   ponerBoton();
   $('formApunte').hidden = $('entrada').hidden = !d; $('mano').hidden = !deVerdad();
-  $('cinta').textContent = !d ? 'PRUEBA' : deVerdad() ? `PRUEBA · Tus datos. ${conLibro() ? 'Manda el libro de 2027' : 'Mandan los Excel'}` : 'PRUEBA · Datos inventados';
+  $('cinta').textContent = !d ? 'PRUEBA' : deVerdad() ? `PRUEBA · ${conLibro() ? 'Manda el libro de 2027' : 'Mandan los Excel'}` : 'PRUEBA · Datos inventados';
   pintarTickets({ vivas: () => (maestra ? [{ familia: llave.familia, maestra }, ...familia.antes] : []), recordar: async (q) => { if (mia && mia.quien !== q) { mia.quien = q; await guardarMia(); } } });
   pintarQuien({ persona: mia.persona, ultimo: mia.quien, nombres: personas(contenidos()), verdad: deVerdad(), guardar: async (n) => { mia.persona = n; await guardarMia(); await pintar(); ponerAlDia(); } });
   if (!d) { // Aparato recién conectado: sin datos no se enseña ninguna cifra
@@ -247,8 +338,14 @@ async function pintar(estado) {
   const enDos = (id, texto) => { const k = texto.indexOf(' '); $(id).replaceChildren(el('span', '', texto.slice(0, k)), texto.slice(k)); };
   if (!ya && !falta) enDos('cifra', dice(r.normal));
   const van = d.saca ? diasEntre(dia(d.ahora), d.saca.pago) : null; $('dias').textContent = van === null || van < 0 ? '' : van === 0 ? 'es hoy' : van === 1 ? 'es mañana' : `quedan ${van} días`;
+  const preveVentas = !ya && !falta && r.lineas.some(l => l.grupo==='espera' && (l.normal>0 || l.poco>0));
+  if (preveVentas) {
+    const escenario = el('span','','Si se vende lo previsto');
+    escenario.style.display='block';
+    $('dias').append(escenario);
+  }
   const hay = r.lineas.filter((l) => l.grupo === 'hay'), tengo = hay.length && hay.every((l) => l.normal != null || l.sinCifra);
-  $('cifra2').textContent = ya ? tengo ? `Hay ${euros(r.total('hay', 'normal'))} para la siguiente. El corte cero, hecho` : 'Y el corte cero, hecho. Lo que entre desde ahora es para la siguiente' : falta ? `No se sabe: ${loQueFalta(r.incompleta)}` : r.poco === r.normal ? 'No queda ninguna venta por esperar' : `${dice(r.poco)} si se vende poco`;
+  $('cifra2').textContent = ya ? tengo ? `Hay ${euros(r.total('hay', 'normal'))} para la siguiente. El corte cero, hecho` : 'Y el corte cero, hecho. Lo que entre desde ahora es para la siguiente' : falta ? `No se sabe: ${loQueFalta(r.incompleta)}` : r.poco === r.normal ? (preveVentas ? 'La previsión es la misma si se vende poco' : 'No queda ninguna venta por esperar') : `${dice(r.poco)} si se vende poco`;
   if (!ya && !falta && r.poco !== r.normal) enDos('cifra2', `${dice(r.poco)} si se vende poco`);
   const sin = [dice(r.normalSin).toLowerCase()];
   if (r.poco !== r.normal) sin.push(r.normalSin >= 0 && r.pocoSin >= 0 ? euros(r.pocoSin) : dice(r.pocoSin).toLowerCase());
@@ -427,9 +524,47 @@ async function entrar(estado) {
 }
 
 // Un arqueo o la caja de un turno a medias se apartan al salir, cerrado con la contraseña y solo en este aparato, para poder seguirlo.
+function tomarBorradores(s) {
+  const datos = {};
+  if (s !== cierre || $('principal').hidden) return datos;
+  for (const [k, x] of Object.entries({ medias: loDeMedias(), mediaCaja: cajaAMedias() })) {
+    // Un formulario aún vacío al entrar o un borrador ilegible no autorizan a sustituir lo guardado.
+    if (s.protegidos.has(k) || (!x && !s.leidos.has(k))) continue;
+    datos[k] = x ? new TextEncoder().encode(JSON.stringify(x)) : null;
+    s.leidos.add(k);
+  }
+  return datos;
+}
+async function cerrarBorradores(m, datos) {
+  const cerrados = {};
+  for (const [k, x] of Object.entries(datos)) cerrados[k] = x && await guarda(m, x, k);
+  return cerrados;
+}
 async function apartar() {
-  const m = maestra, cosas = { medias: loDeMedias(), mediaCaja: cajaAMedias() }; if (!m) return;
-  for (const [k, x] of Object.entries(cosas)) try { await almacen.guardarAjuste(k, x && await guarda(m, new TextEncoder().encode(JSON.stringify(x)), k)); } catch (e) { console.error(e); }
+  if (!maestra) return;
+  // Tomar la foto antes de cerrar la pantalla. Usar la llave vigente al llegar el turno.
+  const s = sesion(), datos = tomarBorradores(s);
+  if (!Object.keys(datos).length) return;
+  try {
+    await enFila(async () => {
+      const activos = Object.fromEntries(Object.entries(datos).filter(([k]) => !s.protegidos.has(k)));
+      await almacen.guardarBorradores(await cerrarBorradores(s.maestra, activos), s.llave.familia);
+    });
+  } catch (e) { console.error(e); }
+}
+async function leerBorrador(k) {
+  const s = sesion();
+  let x;
+  try {
+    x = await almacen.leerAjuste(k);
+    if (k === 'mediaCaja') s.originalCaja = x;
+    const t = x == null ? null : JSON.parse(new TextDecoder().decode(await saca(s.maestra, x, k)));
+    s.leidos.add(k);
+    return t;
+  } catch {
+    await revisarProtegido(s,k,x,k === 'mediaCaja' ? 'No puedo abrir el borrador de la caja' : 'No puedo abrir el borrador del recuento');
+    return null;
+  }
 }
 let cajaDesde = null;
 function cajaAMedias() {
@@ -438,16 +573,20 @@ function cajaAMedias() {
 }
 // Vuelve a su sitio lo que se estaba contando. Si fue hace un rato, se va directo a ello.
 async function recuperarCaja() {
-  const m = maestra, x = await almacen.leerAjuste('mediaCaja'); if (!x || maestra !== m || cajaAMedias()) return;
-  let t; try { t = JSON.parse(new TextDecoder().decode(await saca(m, x, 'mediaCaja'))); } catch { await almacen.guardarAjuste('mediaCaja', null); return; }
-  const hace = Date.now() - Date.parse(t.desde); if (maestra !== m || !(hace < 24 * 3600000) || ![...$('turno').options].some((o) => o.value === t.turno)) return;
+  const m = maestra, t = await leerBorrador('mediaCaja'); if (!t || maestra !== m || cajaAMedias()) return;
+  const hace = Date.now() - Date.parse(t.desde); if (maestra !== m || !(hace < 24 * 3600000)) return;
+  if (![...$('turno').options].some((o) => o.value === t.turno)) {
+    const s = sesion();
+    await revisarProtegido(s,'mediaCaja',s.originalCaja,'El turno de esta caja ya no aparece');
+    return;
+  }
   cajaDesde = t.desde; $('turno').value = t.turno; ponQuien(t.quien); if (t.cuenta) contar.pon(t.cuenta); else $('importe').value = t.importe;
   aviso('avisoApunte', `Sigue por donde ibas: lo empezaste a las ${new Date(t.desde).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })} y no está guardado`, true);
   if (hace < 3600000 && !new URLSearchParams(location.search).get('ir')) ir('caja');
 }
 async function recuperar() {
-  const m = maestra, x = await almacen.leerAjuste('medias'); if (!x || maestra !== m || loDeMedias()) return;
-  try { const t = JSON.parse(new TextDecoder().decode(await saca(m, x, 'medias'))); if (maestra === m) traerMedias(t); } catch { await almacen.guardarAjuste('medias', null); }
+  const m = maestra, t = await leerBorrador('medias');
+  if (t && maestra === m && !loDeMedias()) traerMedias(t);
 }
 // Las dos fotos de la cuenta que hacen falta para decir qué ha cambiado: cerradas con la contraseña y solo en este aparato.
 async function traerFotos() {
@@ -459,10 +598,14 @@ async function guardarFotos(f) {
   const m = maestra; if (!f || !m) return;
   try { const x = await guarda(m, new TextEncoder().encode(JSON.stringify(f)), 'fotos'); if (maestra === m) await almacen.guardarAjuste('fotos', x); } catch (e) { console.error(e); }
 }
-function bloquear() {
+function bloquear(guardar = true) {
+  document.getElementById('decisionBorrador')?.close();
   propuesto = $('turno').value; delete $('turno').dataset.elegido;
-  apartar(); olvidarCompartido();
-  soltar?.(); soltar = null; puerta.cerrar(); olvidarConexion(); $('conectarAbrir').hidden = true; olvidarAparatos(); olvidarRespaldo(); olvidarTickets(); olvidarCarpeta(); aviso('recuperado', '', true); $('formCambiada').hidden = true; $('formCambiada').reset(); aviso('avisoCambiada'); familia = null; cambios = []; viejas = [];
+  if (guardar) apartar();
+  olvidarCompartido();
+  // La pantalla se oculta ya. Ninguna otra ventana debe leer antes del último guardado.
+  if (soltar) enFila(soltar);
+  soltar = null; puerta.cerrar(); olvidarConexion(); $('conectarAbrir').hidden = true; olvidarAparatos(); olvidarRespaldo(); olvidarTickets(); olvidarCarpeta(); aviso('recuperado', '', true); $('formCambiada').hidden = true; $('formCambiada').reset(); aviso('avisoCambiada'); familia = null; cambios = []; viejas = [];
   cierre = null; maestra = null; mia = null; otras = new Map(); olvidarMano(); olvidarMirar(); pintarMargen(null); pintarPlan(null); pintarHoy(null); olvidarAgenda(); olvidarDonde(); olvidarMotor(); olvidarUltimo(); olvidarDesde(); olvidarDeja(); olvidarMaquinas(); olvidarGastos(); olvidarLibro(); pintarGemelos(null); pintarVersion(null); olvidarQuien(); contar.vaciar(); $('cajaMotivo').replaceChildren(); $('cajaMotivo').hidden = true;
   for (const i of ['saldoHoy', 'lineas', 'segun', 'leidos', 'faltanCuenta', 'faltanResto', 'faltanTitulo']) $(i).replaceChildren();
   for (const d of document.querySelectorAll('#principal details')) d.open = false;
@@ -563,13 +706,16 @@ $('formRecuperar').addEventListener('submit', (ev) => {
 
 // La contraseña no abre este aparato: puede ser la nueva, cambiada en otro. Devuelve con qué seguir, o el fallo.
 async function conLaNueva(clave) {
+  $('conectarAbrir').hidden = true;
   await puerta.llegando(); const { conGoogle, puesto, pase } = puerta.estado(); if (!puesto && !pase) return 'Esa contraseña no es';
   // El permiso y el secreto de Google están cerrados con la contraseña de antes: sin ella hace falta el código de otro aparato.
   if (conGoogle && !puerta.estado().dentro) {
     let vale; try { vale = await puerta.entrarConPase(clave); } catch (e) { if (!e.dicho) console.error(e); return e.dicho ? e.message : 'No se ha podido terminar la conexión con Google. Prueba otra vez'; }
+    if (vale === 'caducado') return CADUCADO;
+    if (vale !== 'bien') return pase ? 'Esa contraseña no abre este código. Vuelve a escribirla' : 'Esa contraseña no es. Si se ha cambiado en otro aparato, entra con la de antes y aquí se pedirá la nueva. Si no la recuerdas, haz un código en otro aparato y léelo con este';
     if (!puerta.estado().dentro) {
-      $('conectarAbrir').hidden = !vale;
-      return vale ? 'Esa es la contraseña nueva. Conecta con Google y escríbela otra vez' : 'Esa contraseña no es. Si se ha cambiado en otro aparato, entra con la de antes y aquí se pedirá la nueva. Si no la recuerdas, haz un código en otro aparato y léelo con este';
+      $('conectarAbrir').hidden = false;
+      return 'Código válido. Conecta con Google y vuelve a escribir la contraseña';
     }
   }
   try { return await abrirConNueva(clave, (await puerta.traer()).filter((x) => x.caja?.version === 1).map((x) => x.caja.llave), llave.familia) ?? 'Esa contraseña no es'; } catch { return 'Esa contraseña no es. Si se ha cambiado en otro aparato, para poner la nueva hace falta conexión'; }
@@ -581,7 +727,9 @@ $('formCambiada').addEventListener('submit', (ev) => {
     const n = await probar($('claveCambiada').value, cambios.map((c) => c.llave));
     if (!n) return aviso('avisoCambiada', 'Esa contraseña no es la nueva');
     ev.target.reset(); aviso('avisoCambiada');
-    await aSolas(() => mudarse(n)); ponerAlDia();
+    try { await aSolas(() => mudarse(n)); }
+    catch (e) { if (e.borrador) return aviso('avisoCambiada', e.message); throw e; }
+    ponerAlDia();
   });
 });
 $('formNombre').addEventListener('submit', (ev) => {
@@ -592,6 +740,7 @@ $('formNombre').addEventListener('submit', (ev) => {
 $('formAbrir').addEventListener('submit', (ev) => {
   ev.preventDefault();
   ocupado(ev.target, async () => {
+    await fila1;
     if (!await cerrojo()) return aviso('avisoAbrir', DOS);
     // Otra ventana puede haber cambiado la contraseña mientras esta estaba cerrada.
     [aparato, llave] = [await almacen.leerAjuste('aparato'), await almacen.leerAjuste('llave')];
@@ -599,7 +748,14 @@ $('formAbrir').addEventListener('submit', (ev) => {
     const clave = $('claveAbrir').value, m = await abrirLlave(clave, llave), n = m ? null : await conLaNueva(clave);
     if (typeof n === 'string') { soltar?.(); soltar = null; return aviso('avisoAbrir', n); }
     maestra = m ?? n.vieja; ev.target.reset(); aviso('avisoAbrir'); esperando('avisoAbrir');
-    if (n) await aSolas(async () => { await leerDelAparato(); await mudarse(n, n.fuera.includes(aparato) ? nuevoId() : aparato); });
+    if (n) {
+      try { await aSolas(async () => { await leerDelAparato(); await mudarse(n, n.fuera.includes(aparato) ? nuevoId() : aparato); }); }
+      catch (e) {
+        bloquear(false);
+        if (e.borrador) return aviso('avisoAbrir', e.message);
+        throw e;
+      }
+    }
     await entrar();
     if ($('avisoAbrir').textContent === ESPERA) aviso('avisoAbrir');
   });

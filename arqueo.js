@@ -31,7 +31,7 @@ export function porSitios(d, r, { hasta = '9', lleva = () => true } = {}) {
     else pon(...(l.sitio === 'estanco' || l.sitio === 'casa' ? (l.sitio === 'casa' ? casa : tienda) : suelto), l.texto, l.normal);
   }
   const xs = [...sitios.values()].map((s) => ({ ...s, importe: s.de.some((x) => x.importe == null) ? null : s.de.reduce((q, x) => q + x.importe, 0) }));
-  const sinCorte = r.incompleta?.some(t=>t.startsWith('El corte cero'));
+  const sinCorte = d.revisarCorte || r.incompleta?.some(t=>t.startsWith('El corte cero'));
   return { sitios: xs, total: sinCorte || xs.some((s) => s.importe === null) ? null : xs.reduce((q, s) => q + s.importe, 0) };
 }
 
@@ -87,13 +87,15 @@ export function cuadraTrasPagar(d, r, x) {
 // recogidas que lleva dentro, lo de antes ya no sirve para comparar y no se dice nada: un dato que falta no se inventa.
 export function recuadra(antes, x) {
   if (!antes.cuadra?.length || !antes.sitios || !x.sitios) return [];
-  const llave = (y) => JSON.stringify([y.cuando, y.cerrados, Boolean(y.abierta), y.sinAyer ?? null, y.saca ?? null, y.pagada ?? null, Object.entries(y.maquinas ?? {}).sort(), y.abierta ? y.vendido == null : null]);
+  const llave = (y) => JSON.stringify([y.cuando, y.cerrados, Boolean(y.abierta), y.sinAyer ?? null, y.saca ?? null, y.pagada ?? null, respuestasDe(y), y.abierta ? y.vendido == null : null]);
   if (llave(antes) !== llave(x) || (x.pagada && (x.bancos ?? []).some((b) => b.importe == null))) return [];
   const fuera = antes.cuadra.some((c) => c.fuera), casa = (y) => y.sitios.casa, tienda = (y) => y.importe - casa(y) - (fuera ? y.sitios.queda : 0), todo = (y) => casa(y) + tienda(y) + (y.pagada ? (y.bancos ?? []).reduce((q, b) => q + (b.importe ?? 0), 0) : 0), mas = x.abierta && x.vendido != null ? x.vendido - antes.vendido : 0;
   return antes.cuadra.map((c) => { const de = c.texto === EN.casa ? casa : c.texto === EN.estanco ? tienda : todo; return { ...c, debia: c.debia + (de === casa ? 0 : mas), habia: c.habia + de(x) - de(antes) }; });
 }
 // Con qué arqueo o corte se comparó, y qué decía entonces: si luego se corrige o se quita aquel, esta comparación también cambia.
-const foto = (clave, y, pagada) => ({ clave, casa: y.sitios.casa, resto: y.importe - y.sitios.casa, como: JSON.stringify([y.cuando, y.cerrados, Boolean(y.abierta), y.sinAyer ?? null, y.vendido ?? null, Object.entries(y.maquinas ?? {}).sort(), y.pagada ?? null, pagada ? (y.bancos ?? []).map((b) => [b.texto, b.importe]) : null]) });
+// La comparación solo vale para las mismas recogidas. Se conserva el formato de las fotos antiguas.
+const respuestasDe = (y) => y.clavesRecogida ? [Object.entries(y.maquinas ?? {}).sort(), Object.entries(y.clavesRecogida).sort()] : Object.entries(y.maquinas ?? {}).sort();
+const foto = (clave, y, pagada) => ({ clave, casa: y.sitios.casa, resto: y.importe - y.sitios.casa, como: JSON.stringify([y.cuando, y.cerrados, Boolean(y.abierta), y.sinAyer ?? null, y.vendido ?? null, respuestasDe(y), y.pagada ?? null, pagada ? (y.bancos ?? []).map((b) => [b.texto, b.importe]) : null]) });
 export function baseDe(v, R, pagada) {
   const x = R && [...lista(v, 'recuento'), ...lista(v, 'corte')].find((y) => !y.varios && y.datos.sitios && y.datos.cuando === R.cuando && y.datos.importe === R.importe);
   return x ? { base: foto(x.clave, x.datos, pagada) } : {};

@@ -56,25 +56,27 @@ export async function leerDiario(carpeta, lecturas, turnos, vistos = [], pendien
   }
   const falta = await sinAnotar(c, filas.map(f => f[ig]));
   if (falta) return incompleto(falta);
-  // Antes también se marcaban como vistos los cierres ilegibles. Revisar esas
-  // marcas una vez y distinguir en adelante los cierres comprobados sin datos.
-  const cierres = new Set(filas.filter(f => f[ic] === 'cierre').map(f => f[ih].slice(0, 32)));
+  // Las marcas antiguas sin comprobar podían ocultar un PDF dañado.
+  // Al releerlo, recordar si pasó la comprobación aun sin aportar datos.
+  const clases = new Map(filas.filter(f => LEE.has(f[ic])).map(f => [f[ih].toLowerCase().slice(0,32),f[ic]]));
   const esperados = new Map();
-  const revisados = vistos.filter(id => !cierres.has(id));
-  const tengo = new Set([...lecturas.map((l) => l.id.replace(/[+#]+$/, '')), ...revisados.map(id => id.replace(/^cierre:/, ''))]), meses = new Map(), abiertos = [], faltan = [], de = new Map();
+  const revisados = vistos.filter(id => !clases.has(id));
+  const tengo = new Set([...lecturas.map((l) => l.id.replace(/[+#]+$/, '')), ...revisados.map(id => id.replace(/^(cierre|leido|error):/, ''))]), meses = new Map(), abiertos = [], faltan = [], de = new Map();
   const sinResolver = new Set(pendientes), siguenMal = [];
   for (const f of filas) {
-    const id = f[ih].slice(0, 32); if (!LEE.has(f[ic]) || tengo.has(id)) continue; tengo.add(id);
-    if (sinResolver.has(id) && !cierres.has(id)) { siguenMal.push(id); continue; }
+    const id = f[ih].toLowerCase().slice(0, 32); if (!LEE.has(f[ic]) || tengo.has(id)) continue; tengo.add(id);
+    // Un archivo íntegro que no se entiende se reintenta a petición.
+    // Una sustitución se vuelve a comprobar al actualizar automáticamente.
+    if (sinResolver.has('error:' + id)) { siguenMal.push('error:' + id); continue; }
     const [mes, nombre] = f[ig].split('/'); if (!meses.has(mes)) meses.set(mes, await c.getDirectoryHandle(mes).catch(no));
     const a = await (await meses.get(mes)?.getFileHandle(nombre).catch(no))?.getFile(); if (!a) { faltan.push(f[inombre]); continue; }
     // La hora buena es la de cuando se bajó: al copiar la carpeta a otro disco, la del archivo puede cambiar.
     const x = new File([a], f[inombre], { lastModified: new Date(f[ib]).getTime() || a.lastModified }); de.set(x, id); abiertos.push(x);
-    if (cierres.has(id)) esperados.set(x,f[ih].toLowerCase());
+    esperados.set(x, { huella:f[ih].toLowerCase(), clase:f[ic] });
   }
   const { res, nuevas } = abiertos.length ? await leerArchivos(abiertos, lecturas, turnos, esperados) : { res: [], nuevas: [] }, dan = new Set(nuevas.map((l) => l.id.replace(/[+#]+$/, '')));
   for (const [i, r] of res.entries()) {
-    if (r.estado === 'desconocido' && cierres.has(de.get(abiertos[i]))) {
+    if (r.estado === 'desconocido' && clases.get(de.get(abiertos[i])) === 'cierre') {
       r.estado = 'error';
       r.texto = 'No se ha podido leer el cierre de caja. Se volverá a intentar al actualizar';
     }
@@ -83,7 +85,11 @@ export async function leerDiario(carpeta, lecturas, turnos, vistos = [], pendien
   const fotos = new Set(abiertos.filter((x, i) => /^Lo que hay en /.test(res[i].texto)).map((x) => de.get(x))), v = vigentes([...lecturas, ...nuevas]), quedan = nuevas.filter((l) => l.tipo !== 'existencias' || v.get(l.clave).id === l.id);
   // Las huellas con error siguen pendientes mientras estén en el índice.
   const ids = (bien) => abiertos.filter((x, i) => bien(res[i].estado) && (!dan.has(de.get(x)) || fotos.has(de.get(x)))).map((x) => de.get(x));
-  const vistosAhora = ids(e => e !== 'error').map(id => cierres.has(id) ? 'cierre:' + id : id);
-  return { nuevas: quedan, res, faltan, vistos: [...revisados, ...vistosAhora], malos: [...siguenMal, ...ids((e) => e === 'error')], fallo: '' };
+  const vistosAhora = ids(e => e !== 'error').map(id => 'leido:' + id);
+  const conError = ids(e => e === 'error').map(id => {
+    const f = abiertos.find(x => de.get(x) === id);
+    return clases.get(id) === 'cierre' || !esperados.get(f).comprobado ? id : 'error:' + id;
+  });
+  return { nuevas: quedan, res, faltan, vistos: [...revisados, ...vistosAhora], malos: [...siguenMal, ...conError], fallo: '' };
 }
 export const leidosDe = (res) => res.filter((r) => ['nuevo', 'cambia'].includes(r.estado) || r.estado === 'aparte').length;

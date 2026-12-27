@@ -23,6 +23,18 @@ export function juntar(apuntes) {
   }));
 }
 
+// La recogida que se enseña al contar. Una prevista no vale y dos a la misma hora no se distinguen.
+const claveDe = r => `${r.cuando}|${r.importe}`;
+export function claveRecogida(recogidas, maquina, hasta) {
+  let ultima, empate = false;
+  for (const r of recogidas ?? []) {
+    if (r.maquina !== maquina || !(r.importe > 0) || !(r.cuando <= hasta)) continue;
+    if (!ultima || r.cuando > ultima.cuando) { ultima = r; empate = false; }
+    else if (r.cuando === ultima.cuando) empate = true;
+  }
+  return empate ? null : ultima ? claveDe(ultima) : '';
+}
+
 // Lo que queda en una máquina según su última medida y lo que se haya recogido después: nada si se vació, o la resta si solo se cogió una parte.
 export function quedaDentro(h, recogidas = []) {
   const hechas = recogidas.filter((r) => r.maquina === h.maquina && r.importe != null && r.cuando > h.cuando).sort((a, b) => a.cuando.localeCompare(b.cuando));
@@ -68,7 +80,7 @@ export function calcular(d, apuntes = []) {
   pon('hay', recuento.titulo ?? (d.recuento ? `Recuento del ${corta(recuento.cuando)}` : 'Recuento'), recuento.importe, recuento.estado ?? (d.recuento ? 'contada' : ''), { sitio: 'recuento', ...(recuento.partes ? { partes: recuento.partes } : recuento.sitios ? { partes: Object.entries(SITIOS).map(([k, texto]) => ({ texto, normal: recuento.sitios[k], estado: k === 'queda' ? 'se quita más abajo' : '' })) } : {}) });
 
   // Al pagar la saca sale mucho dinero de golpe: hasta contar otra vez no se sabe cuánto queda.
-  if (d.pagada && d.recuento && d.recuento.cuando <= d.pagada && d.recuento.pagada !== d.pagada) incompleta.push(`El corte cero de la saca pagada el ${corta(d.pagada)}`);
+  if (d.pagada && d.recuento && d.recuento.cuando <= d.pagada && d.recuento.pagada !== d.pagada && d.pagoConCorte !== d.pagada) incompleta.push(`El corte cero de la saca pagada el ${corta(d.pagada)}`);
   // Qué parte de un turno ya está en el recuento: los turnos cerrados al contar, y lo vendido hasta entonces del que estaba abierto.
   // Con los Excel puede haber un corte por sitio (S22): `cuando` es el más antiguo, `hasta` el más nuevo y `tienda` el del estanco, que es donde están las cajas.
   const corteT = recuento.tienda ?? recuento.cuando, hasta = recuento.hasta ?? recuento.cuando, diaR = dia(corteT), orden = (t) => d.ajustes.turnos.findIndex((x) => x.nombre === t);
@@ -179,7 +191,9 @@ export function calcular(d, apuntes = []) {
   for (let f = desdeR; f < pago; f = sumarDias(f, 1)) {
     const delDia = (prev?.tienda || []).filter((p) => p.dia === f);
     const cerrado = delDia.some((p) => p.cerrado);
-    if (cerrado && !(d.turnos || []).some((x) => x.dia === f) && !d.ajustes.turnos.some((t) => contados.has(`${f}|${t.nombre}`))) continue;
+    // Sin previsión, respetar el cierre semanal solo si no hay cajas de ese día.
+    const cierreSemanal = !delDia.length && d.ajustes.cerrado?.includes(new Date(`${f}T12:00Z`).getUTCDay());
+    if ((cerrado || cierreSemanal) && !(d.turnos || []).some((x) => x.dia === f) && !d.ajustes.turnos.some((t) => contados.has(`${f}|${t.nombre}`))) continue;
     let vendido = 0, sinDato = 0, noSabe = '';
     // Una previsión puede ser solo de lo que queda de día desde una hora: lo vendido antes ya no se le quita.
     const queda = delDia.find((p) => !p.turno)?.desde, yaPaso = (t) => queda && cierre(f, t) <= `${f}T${queda}`;
@@ -251,13 +265,24 @@ export function calcular(d, apuntes = []) {
   // `si` y `no`: hasta cuándo dice un recuento que lo recogido de esa máquina está dentro, o aparte.
   const dicho = (m) => recuento.recogida?.[m] ?? (recuento.maquinas?.[m] ? { [recuento.maquinas[m]]: hasta, noAqui: true } : {});
   const ultimaDe = (m, el) => (d.recogidas || []).filter((r) => r.maquina === m && r.importe != null && r.cuando <= el).map((r) => r.cuando).sort().at(-1);
+  // En un recuento mixto la parte de la aplicación es la de antes. La de después no mueve su pregunta.
+  const revisar = new Set();
+  for (const [m, clave] of Object.entries(recuento.clavesRecogida ?? {})) {
+    if (clave && clave === claveRecogida(d.recogidas, m, recuento.cuando)) continue;
+    revisar.add(m);
+    incompleta.push(`Si la última recogida de ${m} está dentro del arqueo`);
+    avisos.push(`Ha cambiado la última recogida de ${m}. Corrige el arqueo del ${corta(recuento.cuando)} a las ${recuento.cuando.slice(11, 16)} y confirma si está dentro`);
+    pon('hay', `Recogida pendiente de confirmar de ${m}`, null, 'falta revisar el arqueo');
+  }
   for (const m of Object.keys(recuento.recogida ?? recuento.maquinas ?? {})) {
-    const x = dicho(m); if (!x.no || x.si >= x.no || ultimaDe(m, x.no)) continue;
+    const x = dicho(m); if (revisar.has(m) || !x.no || x.si >= x.no || ultimaDe(m, x.no)) continue;
     if (x.noAqui) avisos.push(`Lo recogido de ${m} está aparte del recuento y no sé cuánto es. Apúntalo en «Dinero que entra o cambia de sitio»`);
     else if (!recuento.siguen?.includes(m)) avisos.push(`El ${d.conLibro ? 'libro' : 'Excel'} dice que lo recogido de ${m} no va en el dinero contado, y no trae cuánto es`);
   }
   for (const r of (d.recogidas || []).filter((x) => x.importe != null)) {
-    const x = dicho(r.maquina), yaEsta = r.cuando <= x.si, laAparte = Boolean(x.no) && r.cuando === ultimaDe(r.maquina, x.no), calla = Boolean(x.callan?.some((c) => c.cuando >= r.cuando && (!r.sitio || r.sitio === c.sitio))), aparte = laAparte && !yaEsta && !calla;
+    if (revisar.has(r.maquina) && r.cuando <= recuento.cuando) continue;
+    const x = dicho(r.maquina), yaEsta = r.cuando <= x.si, clave = x.noAqui && recuento.clavesRecogida?.[r.maquina];
+    const laAparte = Boolean(x.no) && (clave ? clave === claveDe(r) : r.cuando === ultimaDe(r.maquina, x.no)), calla = Boolean(x.callan?.some((c) => c.cuando >= r.cuando && (!r.sitio || r.sitio === c.sitio))), aparte = laAparte && !yaEsta && !calla;
     // Casa y el estanco contados en días distintos: lo recogido va a casa, salvo que se haya dicho otra cosa. Si ese sitio se contó antes, no se sabe si está en lo del otro (S22).
     const enMedio = !yaEsta && !aparte && r.cuando <= hasta && r.cuando > recuento.porSitio?.[r.sitio || 'casa']?.cuando;
     // Tampoco se sabe si un arqueo de aquí la contó, sin decir en qué sitio, y después otro recuento la da por aparte.
@@ -311,6 +336,7 @@ export function calcular(d, apuntes = []) {
   });
   return {
     porAclarar: [...porAclarar],
+    ...(revisar.size ? { revisarRecogidas: [...revisar] } : {}),
     lineas, avisos, incompleta: [...new Set(incompleta)], total, segun, pesan, pago, sinCaja, movs,
     normal: falta('normal'), poco: falta('poco'), normalSin: falta('normal', sinExtra), pocoSin: falta('poco', sinExtra),
   };

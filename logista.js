@@ -53,19 +53,27 @@ const facturas = (ls) => ls.filter((l) => l.tipo === 'factura').map((l) => l.dat
 const cobradas = (ls) => new Map(ls.filter((l) => l.tipo === 'productos' && l.datos.act && l.datos.desde === l.datos.hasta).map((l) => [l.datos.desde, suma(Object.entries(l.datos.act).filter(([a]) => RECARGAS.has(plano(a))).map(([, i]) => i))]));
 // Las recargas que se pagan con una saca son las que Logista factura desde que llegó hasta el día de antes de pagarla. Cada semana, de lunes a sábado, se factura el
 // primer día laborable de la siguiente. Comprobado al céntimo con lo pagado el 1 y el 14 de diciembre de 2026. Lo que falta por facturar sale de Strator; lo que falta por vender o no se sabe, a la media.
-function recargas(ls, { llego, pago, hoy, abre }) {
-  const fs = facturas(ls).filter((f) => f.que === 'recargas'), suyas = fs.filter((f) => f.emision >= llego && f.emision < pago), de = cobradas(ls), hay = new Set(fs.map((f) => lunes(f.desde ?? sumarDias(f.emision, -7)))), dias = [];
+function recargas(ls, { llego, pago, hoy, abre, cierre }) {
+  // S34. Un listado descargado con la tienda abierta no es el día
+  // completo. Evitar que rebaje tanto el importe como la media diaria.
+  const completos = ls.filter(l=>l.tipo!=='productos' || l.datos.desde!==hoy ||
+    (l.cuando && cierre && l.cuando>=hoy+'T'+cierre));
+  const fs = facturas(ls).filter((f) => f.que === 'recargas'), suyas = fs.filter((f) => f.emision >= llego && f.emision < pago), de = cobradas(completos), hay = new Set(fs.map((f) => lunes(f.desde ?? sumarDias(f.emision, -7)))), dias = [];
   for (let w = lunes(sumarDias(llego, -14)); w < pago; w = sumarDias(w, 7)) {
     let sale = sumarDias(w, 7); while (!abre(sale)) sale = sumarDias(sale, 1);
     if (sale < llego || sale >= pago || hay.has(w)) continue; for (let i = 0; i < 6; i += 1) if (abre(sumarDias(w, i))) dias.push(sumarDias(w, i));
   }
   const conocidos = [...de].filter(([f]) => f <= hoy).sort().slice(-24).map(([, i]) => i), semanas = fs.filter((f) => f.desde).slice(-4), media = conocidos.length ? suma(conocidos) / conocidos.length : semanas.length ? suma(semanas.map((f) => f.importe)) / (6 * semanas.length) : null;
   const vistos = dias.filter((f) => de.has(f) && f <= hoy), resto = dias.filter((f) => !vistos.includes(f)), facturado = suma(suyas.map((f) => f.importe)); if (resto.length && media === null) return { importe: null, facturado, estado: facturado ? `Logista ya ha facturado ${euros(facturado)} y falta saber el resto` : '' };
-  const trozos = [suyas.length && (suyas.length === 1 ? 'una factura' : `${suyas.length} facturas`), vistos.length && `lo vendido ${vistos.length === 1 ? `el ${corta(vistos[0])}` : `del ${corta(vistos[0])} al ${corta(vistos.at(-1))}`}, según Strator`, resto.length && `${resto.length === 1 ? 'un día' : `${resto.length} días`} a la media`].filter(Boolean);
-  return { importe: facturado + suma(vistos.map((f) => de.get(f))) + Math.round((media ?? 0) * resto.length), facturado, estado: `estimada${trozos.length ? `: ${trozos.join(' y ')}` : ''}` };
+  // Lo vendido ya es un mínimo, aunque solo se tenga parte del día.
+  const parcial = resto.includes(hoy) ? cobradas(ls).get(hoy) ?? 0 : 0;
+  const supera = parcial > (media ?? 0);
+  const aMedia = resto.length - Number(supera);
+  const trozos = [suyas.length && (suyas.length === 1 ? 'una factura' : `${suyas.length} facturas`), vistos.length && `lo vendido ${vistos.length === 1 ? `el ${corta(vistos[0])}` : `del ${corta(vistos[0])} al ${corta(vistos.at(-1))}`}, según Strator`, supera && 'lo vendido hoy hasta ahora', aMedia && `${aMedia === 1 ? 'un día' : `${aMedia} días`} a la media`].filter(Boolean);
+  return { importe: facturado + suma(vistos.map((f) => de.get(f))) + (supera ? parcial : 0) + Math.round((media ?? 0) * aMedia), facturado, estado: `estimada${trozos.length ? `: ${trozos.join(' y ')}` : ''}` };
 }
 // `pagadas`: los días de las sacas ya pagadas que se saben. Devuelve la primera sin pagar, o null si no hay facturas de ella.
-export function sacaDeFacturas(ls, { pagadas = [], hoy, v, cerrados = [], revisar }) {
+export function sacaDeFacturas(ls, { pagadas = [], hoy, v, cerrados = [], cierre, revisar }) {
   const fs = facturas(ls), ya = [...new Set(pagadas.filter(Boolean).map(dia))].sort(), P = ya.at(-1), abre = (f) => !cerrados.includes(semana(f)) && semana(f) !== 0 && !festivo(f, v), sacas = [];
   // Vencimientos con tres días o menos entre ellos son la misma saca. Entre dos sacas hay más de una semana.
   for (const f of fs.filter((x) => x.que === 'mercancia').sort((a, b) => a.vence.localeCompare(b.vence))) { const s = sacas.at(-1); if (s && diasEntre(s.pago, f.vence) <= 3) s.fs.push(f); else sacas.push({ pago: f.vence, fs: [f] }); }
@@ -77,7 +85,7 @@ export function sacaDeFacturas(ls, { pagadas = [], hoy, v, cerrados = [], revisa
     if (ultima) revisar(ultima.pago);
   }
   const s = quedan.find((x) => !llegoOtra(x)); if (!s) return null;
-  const supuesta = P ? quedan.filter(llegoOtra).at(-1)?.pago ?? null : null, n = s.fs.length, r = recargas(ls, { llego: s.llego, pago: s.pago, hoy, abre }), otros = fs.filter((f) => f.que === 'otros' && f.importe && f.emision >= s.llego && f.emision < s.pago), total = suma(otros.map((f) => f.importe));
+  const supuesta = P ? quedan.filter(llegoOtra).at(-1)?.pago ?? null : null, n = s.fs.length, r = recargas(ls, { llego: s.llego, pago: s.pago, hoy, abre, cierre }), otros = fs.filter((f) => f.que === 'otros' && f.importe && f.emision >= s.llego && f.emision < s.pago), total = suma(otros.map((f) => f.importe));
   // Lo que puede faltar: una factura que no se ha sabido leer, o un pedido que se queda en mucho menos que los demás.
   const buenas = new Set(fs.map((f) => f.numero)), falta = ls.filter((l) => l.tipo === 'factura_mal' && !buenas.has(l.datos.numero) && l.datos.emision >= s.llego && l.datos.emision < s.pago).map((l) => `No he sabido leer la factura ${l.datos.numero} de Logista, del ${corta(l.datos.emision)}. La saca del ${corta(s.pago)} puede ser más`);
   const sinLeer = [...falta], demas = sacas.filter((x) => x !== s).map((x) => x.total).sort((a, b) => a - b), corto = demas.length > 0 && s.total < 0.4 * demas[demas.length >> 1];

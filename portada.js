@@ -32,7 +32,7 @@ export function irAlPedido() {
 export function pintarHoy(x) {
   $('hoy').hidden = !x; if (!x) { olvidarHoy(); return; }
   const { d, r, apuntes, falta, v, cal, motor } = x, xs = tareas({ d, r, apuntes, falta, v, cal }), hechas = xs.filter((t) => t.hecho).length, c = camino(d, r), todo = xs.length > 0 && hechas === xs.length;
-  $('ritmo').textContent = diceRitmo(ritmo(d, r));
+  $('ritmo').textContent = diceRitmo(ritmo(d, r),d,r);
   $('resumenHoy').textContent = !xs.length ? 'Nada pendiente' : todo ? 'Todo hecho' : `${hechas} de ${xs.length}`;
   $('barraHoy').hidden = !xs.length; $('barraHoy').max = xs.length || 1; $('barraHoy').value = hechas;
   $('cafe').hidden = xs.length > 0 && !todo;

@@ -3,9 +3,10 @@
 import { euros, dia, sumarDias, diasEntre, corta, aCentimos } from './dinero.js';
 import { csv, excel, plano } from './leer.js';
 import { componer, vigentes } from './archivos.js';
-import { DEL_EXCEL, lista, movimientosDe, dato, prever, comoSaca, pagadas, festivo, diasPagados, preverMano } from './mano.js';
+import { DEL_EXCEL, lista, movimientosDe, dato, prever, comoSaca, pagadas, festivo, abiertoAntes, diasPagados, preverMano } from './mano.js';
 import { revisarFacturas, conRecibos, conCobrados } from './logista.js';
 import { conCorte } from './corte.js';
+import { gastos } from './gastos.js';
 
 export const LISTA = 'ACTUALES.csv', HOJA = 'APLICACION', LIBRO = 'LIBRO_2027.csv';
 const LIBROS = { 'TESORERIA_ACTUAL.xlsx': 'Tesorería', 'MOTOR_ACTUAL.xlsx': 'Motor' }, CUANTOS = 5;
@@ -89,13 +90,14 @@ export async function leerLibro(dame, vistos = []) {
   const de = tabla.slice(1).map((f) => { const m = (f[iA] ?? '').match(/^(\d\d)\/(\d\d)\/(\d{4}) (\d\d:\d\d)/); return m ? `${m[3]}-${m[2]}-${m[1]}T${m[4]}` : ''; }).sort().at(-1) || `${new Date().getFullYear()}-01-01T00:00`;
   // Mostrar las operaciones del chat sin llevar al navegador el campo libre de procedencia.
   const [autor, concepto, donde, tipo, fecha, hora] = ['quien', 'concepto', 'donde', 'clave', 'fecha', 'hora'].map((k) => cabezas(cab, k));
-  const registro = tabla.slice(1).reverse().filter((f) => ['chat', 'arquitecto'].includes(plano(f[autor] ?? ''))).slice(0, 20)
+  const delChat = tabla.slice(1).filter((f) => ['chat', 'arquitecto'].includes(plano(f[autor] ?? '')));
+  const registro = delChat.slice(-20).reverse()
     .map((f) => ({
       fecha: f[iA], concepto: f[concepto] || f[tipo], lugar: f[donde], importe: aCentimos(f[iI]), estado: f[iE],
       tipo: plano(f[tipo]), dia: unDia(f[fecha] ?? ''), hora: unaHora(f[hora] ?? ''),
       sustituido: Boolean(f[iC] && tabla[ultima.get(plano(f[iC]))] !== f)
     }));
-  return { lectura: { clave: 'libro', tipo: 'actuales', id, cuando: de, leido: new Date().toISOString(), datos: { actual: dia(de), filas, avisos, libro: true, ...(registro.length ? { registro } : {}) } } };
+  return { lectura: { clave: 'libro', tipo: 'actuales', id, cuando: de, leido: new Date().toISOString(), datos: { actual: dia(de), filas, avisos, libro: true, ...(registro.length ? { registro, totalRegistro: delChat.length } : {}) } } };
 }
 // Con el libro, lo que decía «Excel» dice «libro». Solo cambian las palabras: los números son los mismos.
 const PALABRAS = [[/ de la hoja APLICACION/g, ''], [/\bde los Excel\b/g, 'del libro'], [/\blos Excel\b/g, 'el libro'], [/\bExcel\b/g, 'libro'], [/\b(el|al|del) motor\b/gi, '$1 libro']];
@@ -129,7 +131,7 @@ function puedeSumar(opciones,total) {
   return false;
 }
 
-function gruposDePago(filas,v,dudas,asociados) {
+function gruposDePago(filas,v,dudas,asociados,cortes) {
   const mano=lista(v,'pago').filter(m=>!m.varios && m.datos.pagado && m.datos.con!=='aparte' &&
     !m.datos.excel && !m.clave.startsWith('pago|recibo ') && !m.clave.startsWith(DEL_EXCEL));
   const grupos=[], usados=new Set(), reunidos=new Set(), omitirManuales=new Set(), sitios=new Map(), origenes=new Map(), declarados=new Map();
@@ -144,7 +146,22 @@ function gruposDePago(filas,v,dudas,asociados) {
   });
   const compatibles=(p,q)=>p.de===(q.sitio==='banco'?'banco':'caja') &&
     (!(p.sitio||p.sale) || !q.sitio || (p.sitio||p.sale)===q.sitio);
-  const candidato=(p,q)=>p.importe>0 && p.importe<q.importe && cerca(dia(p.pagado),dia(q.pagado),30);
+  // Evitar que las salidas de otro sitio o de otro mes formen un total por azar.
+  // Los préstamos y pagos parciales pueden cruzar meses. Una parte cercana también
+  // puede completar una entrega antigua por su importe exacto.
+  const esDeuda=f=>f && (f.clave==='prestamo' || /^PARTE-/i.test(f.codigo));
+  const partesDe=(total,filas,datos,compatible)=>{
+    const menores=filas.filter(x=>datos(x).importe>0 && datos(x).importe<total.importe && compatible(datos(x)));
+    const proxima=x=>cerca(dia(datos(x).pagado),dia(total.pagado));
+    const cercaDelTotal=new Set(menores.filter(proxima).map(x=>datos(x).importe));
+    const ultimas=menores.filter(x=>cerca(dia(datos(x).pagado),dia(total.pagado),60));
+    const exacto=ultimas.reduce((s,x)=>s+datos(x).importe,0)===total.importe;
+    return menores.filter(x=>{
+      const p=datos(x);
+      return proxima(x) || cercaDelTotal.has(total.importe-p.importe) ||
+        ((exacto || esDeuda(total.f) || esDeuda(p.f)) && cerca(dia(p.pagado),dia(total.pagado),60));
+    });
+  };
   function comprobar(g) {
     const {clave,id,importe,opciones,inverso}=g;
     opciones.sort((a,b)=>a.clave.localeCompare(b.clave));
@@ -181,16 +198,130 @@ function gruposDePago(filas,v,dudas,asociados) {
     grupos.push({...g,ref,estado});
   }
   for (const q of importados) {
-    const opciones=mano.filter(({datos:p})=>candidato(p,q)).map(({clave,datos:p})=>({
+    const opciones=partesDe(q,mano,x=>x.datos,p=>compatibles(p,q)).map(({clave,datos:p})=>({
       clave,texto:p.texto,importe:p.importe,pagado:p.pagado,sitio:p.sitio||p.sale||'',de:p.de,compatible:compatibles(p,q)
     }));
     comprobar({clave:'grupoPago|'+q.clave,id:q.id,miembro:q.clave,opciones,importe:q.importe,cuando:q.pagado,donde:q.f.donde});
   }
   for (const {clave,datos:p} of mano) {
-    const opciones=importados.filter(q=>candidato(q,p)).map(q=>({
+    const opciones=partesDe(p,importados,x=>x,q=>compatibles(p,q)).map(q=>({
       clave:q.clave,texto:q.id,importe:q.importe,pagado:q.pagado,sitio:q.sitio,compatible:compatibles(p,q)
     }));
     comprobar({clave:'grupoManual|'+clave,id:p.texto,miembro:clave,opciones,importe:p.importe,cuando:p.pagado,donde:p.sitio||p.sale||p.de,inverso:true});
+  }
+  // Dos apuntes de cada procedencia, mismo día y sitio, con repartos diferentes.
+  // El importe solo abre la revisión. La persona elige los justificantes que valen.
+  const prefijo = 'grupoPago|doble|';
+  const diaSitio = p => prefijo + dia(p.pagado) + '|' + p.sitio;
+  const candidatos = p => ['casa','estanco'].includes(p.sitio) && p.importe>0 && p.pagado?.includes('T');
+  const externos = Map.groupBy(importados.filter(candidatos),diaSitio);
+  const locales = Map.groupBy(mano.map(({clave,datos:p})=>({
+    clave, texto:p.texto, sitio:p.sitio||p.sale, importe:p.importe, pagado:p.pagado, de:p.de
+  })).filter(p=>candidatos(p) && p.de==='caja'),diaSitio);
+  const anteriores = [...v.keys()].filter(k=>k.startsWith(prefijo) && v.get(k).distintos.some(x=>x.datos));
+  const importeTotal = xs => xs.reduce((a,x)=>a+x.importe,0);
+  const porClave = (a,b) => a.clave.localeCompare(b.clave);
+  for (const clave of new Set([...locales.keys(),...anteriores])) {
+    const m=(locales.get(clave)??[]).sort(porClave), a=(externos.get(clave)??[]).sort(porClave);
+    const importe=importeTotal(m);
+    const valido=m.length===2 && a.length===2 && importe===importeTotal(a) &&
+      !m.some(p=>a.some(q=>p.importe===q.importe)) &&
+      !m.some(p=>usados.has(p.clave) || declarados.has(p.clave)) &&
+      !a.some(q=>usados.has(q.clave) || asociados.has(q.id)) && a[0].clave!==a[1].clave;
+    if (!valido && !anteriores.includes(clave)) continue;
+    const archivo=a.map(q=>({clave:q.clave,texto:q.f.conceptoOrigen||q.f.texto,codigo:q.f.codigo,
+      importe:q.importe,pagado:q.pagado,sitio:q.sitio,clase:q.f.clave}));
+    const ref=JSON.stringify([m,archivo]), respuesta=dato(v,clave);
+    const usar=valido && respuesta?.ref===ref && ['archivo','mano','distintos'].includes(respuesta.usar)
+      ? respuesta.usar : null;
+    if (usar==='archivo') for (const p of m) omitirManuales.add(p.clave);
+    if (usar==='mano') for (const q of a) reunidos.add(q.clave);
+    if (usar==='distintos') for (const p of m) declarados.set(p.clave,new Set(a.map(q=>q.clave)));
+    const [,,fecha,sitio]=clave.split('|');
+    if (!usar) dudas.push('Revisar los dos desgloses de pagos del '+corta(fecha)+' de '+sitio+' en Otros pagos');
+    grupos.push({doble:true,clave,ref,fecha,sitio,importe,manual:m,archivo,
+      estado:usar || (valido?'pendiente':'cambio')});
+  }
+  // Solo se contrasta lo no enlazado, por origen y en un intervalo de tres días.
+  // El total frente a partes se resuelve arriba, también cuando cruza un recuento.
+  const libresMano=mano.filter(p=>!usados.has(p.clave) && !omitirManuales.has(p.clave) &&
+    p.datos.importe>0 && p.datos.pagado!=='ya').map(({clave,datos:p})=>({
+      clave,texto:p.texto,importe:p.importe,pagado:p.pagado,sitio:p.de==='banco'?'banco':p.sitio||p.sale||'efectivo'
+    }));
+  const libresArchivo=importados.filter(q=>!usados.has(q.clave) && !reunidos.has(q.clave) && !asociados.has(q.id))
+    .map(q=>({clave:q.clave,texto:q.f.conceptoOrigen||q.f.texto,codigo:q.f.codigo,
+      importe:q.importe,pagado:q.pagado,sitio:q.sitio||'efectivo',donde:q.f.donde}));
+  // «Sin precisar» puede coincidir con casa o estanco, nunca con el banco.
+  // El cotejo no asigna un sitio al dinero ni mezcla dos orígenes expresos.
+  const sitiosConocidos=new Set([...libresMano,...libresArchivo].map(p=>p.sitio));
+  sitiosConocidos.delete('efectivo');
+  if (!sitiosConocidos.has('casa') && !sitiosConocidos.has('estanco')) sitiosConocidos.add('efectivo');
+  for (const sitio of sitiosConocidos) {
+    const medio=sitio==='banco'?'banco':'caja';
+    const posible=p=>p.sitio===sitio || (p.sitio==='efectivo' && ['casa','estanco'].includes(sitio));
+    const m=libresMano.filter(posible);
+    const a=libresArchivo.filter(posible);
+    if (m.length<2 || a.length<2) continue;
+    const revisar=[new Set(),new Set()];
+    const fechas=new Set([...m,...a].map(p=>dia(p.pagado)));
+    for (const fecha of fechas) {
+      const lotes=[m,a].map(xs=>xs.filter(p=>dia(p.pagado)>=fecha && cerca(dia(p.pagado),fecha)));
+      const [mm,aa]=lotes;
+      if (mm.length<2 || aa.length<2 || lotes.every(xs=>xs.every(p=>p.pagado<=cortes[medio]))) continue;
+      if (mm.every(p=>aa.every(q=>declarados.get(p.clave)?.has(q.clave)))) continue;
+      if (mm.length===2 && aa.length===2 && grupos.some(g=>g.doble && !g.revision && g.estado!=='cambio' &&
+        g.manual.every(p=>mm.some(x=>x.clave===p.clave)) && g.archivo.every(q=>aa.some(x=>x.clave===q.clave)))) continue;
+      // Una pareja de importes idénticos ya tiene su propio cotejo.
+      if (mm.length===aa.length && mm.map(p=>p.importe).sort().join()===aa.map(p=>p.importe).sort().join()) continue;
+      const limite=Math.min(...lotes.map(importeTotal));
+      // Guardar qué filas pueden formar cada suma para no pedir justificantes ajenos.
+      // Al alcanzar el límite se revisa el intervalo completo, sin dar la cuenta por buena.
+      let pasos=0;
+      const sumas=lotes.map(xs=>{
+        const importes=new Map([[0,{todos:0n,partes:0n}]]);
+        if (xs.length>64) return null;
+        for (const [j,p] of xs.entries()) {
+          const bit=1n<<BigInt(j);
+          for (const [s,{todos}] of [...importes]) {
+            if (++pasos>50000) return null;
+            const importe=s+p.importe;
+            if (importe>limite) continue;
+            // Solo desgloses. Las salidas individuales ya se cotejan con su total.
+            const previo=importes.get(importe)??{todos:0n,partes:0n};
+            const usadas=todos|bit;
+            importes.set(importe,{todos:previo.todos|usadas,partes:previo.partes|(s?usadas:0n)});
+          }
+        }
+        return importes;
+      });
+      if (sumas.includes(null)) {
+        lotes.forEach((xs,i)=>xs.forEach(p=>revisar[i].add(p)));
+        continue;
+      }
+      const implicados=[0n,0n];
+      for (const [importe,{partes}] of sumas[0]) {
+        const otras=sumas[1].get(importe)?.partes;
+        if (partes && otras) {
+          implicados[0]|=partes;
+          implicados[1]|=otras;
+        }
+      }
+      lotes.forEach((xs,i)=>xs.forEach((p,j)=>{
+        if (implicados[i] & (1n<<BigInt(j))) revisar[i].add(p);
+      }));
+    }
+    if (!revisar[0].size) continue;
+    const [manual,archivo]=revisar.map(xs=>[...xs].sort(porClave));
+    const ref=JSON.stringify([manual,archivo]);
+    const sinSitio=[...manual,...archivo].every(p=>p.sitio==='efectivo');
+    const origen=sinSitio?'efectivo':sitio;
+    const clave='grupoPago|revision|'+origen;
+    if (grupos.some(g=>g.clave===clave)) continue;
+    const etiqueta=sinSitio?'efectivo sin precisar':
+      [...manual,...archivo].some(p=>p.sitio==='efectivo') ? sitio+' o efectivo sin precisar' : sitio;
+    const decision=dato(v,clave), confirmado=decision?.ref===ref && decision.usar==='distintos';
+    if (!confirmado) dudas.push('Contrastar con los justificantes los pagos de '+etiqueta+' en Otros pagos');
+    grupos.push({doble:true,revision:true,clave,ref,sitio:etiqueta,manual,archivo,estado:confirmado?'distintos':'pendiente'});
   }
   const clavesArchivo=new Map(importados.map(q=>[q.f,q.clave]));
   const reservado=(p,f)=>sitios.has(p.claveAgrupada) || origenes.has(clavesArchivo.get(f)) ||
@@ -293,8 +424,11 @@ export function antes(base, { filas: todas, avisos, actual, libro }, v, ahora, l
       const lleva = dentroDe(est.incluye ?? ''), T = base.ajustes.turnos, nombre = (t) => (t === null ? T.at(-1).nombre : T.find((y) => plano(y.nombre) === t)?.nombre);
       if (lleva.raro.length) { dice.push(`En «Qué incluye» del estanco no entiendo «${lleva.raro.join('; ')}»`); dudas.push('Qué lleva dentro el dinero del estanco'); }
       const cajas = lleva.cajas.map((c) => ({ dia: c.dia, turno: nombre(c.turno) })).filter((c) => c.turno).sort((a, b) => a.dia.localeCompare(b.dia) || T.findIndex((y) => y.nombre === a.turno) - T.findIndex((y) => y.nombre === b.turno));
-      const f = dia(est.cuando), h = est.cuando.slice(11), cerradas = T.filter((t) => t.cierra <= h), abierto = T.find((t) => t.abre && t.abre < h && h < t.cierra);
-      recuento.ultima = cajas.at(-1) ?? (cerradas.length ? { dia: f, turno: cerradas.at(-1).nombre } : { dia: sumarDias(f, -1), turno: T.at(-1).nombre });
+      const f = dia(est.cuando), h = est.cuando.slice(11), cierres = base.ajustes.cerrado ?? [];
+      const trabaja = !cierres.includes(new Date(f+'T12:00Z').getUTCDay()) && !festivo(f,v);
+      const cerradas = trabaja ? T.filter(t=>t.cierra<=h) : [];
+      const abierto = trabaja && T.find(t=>t.abre && t.abre<h && h<t.cierra);
+      recuento.ultima = cajas.at(-1) ?? (cerradas.length ? { dia: f, turno: cerradas.at(-1).nombre } : { dia: trabaja ? sumarDias(f, -1) : abiertoAntes(f,cierres,v), turno: T.at(-1).nombre });
       if (!cajas.length && abierto) dudas.push(`Si el dinero del estanco lleva la caja del ${corta(f)}, ${abierto.nombre}`);
       if (!lleva.cambio) cambio = { importe: 0, fecha: f, fuera: true };
     }
@@ -304,6 +438,8 @@ export function antes(base, { filas: todas, avisos, actual, libro }, v, ahora, l
       if (usa[s].app) for (const [m, x] of Object.entries(R.maquinas ?? {})) di(s, m, x);
       else { const { si, no } = dentroDe(usa[s].incluye ?? ''); for (const m of si) di(s, m, 'si'); for (const m of no) di(s, m, 'no'); }
     }
+    // La respuesta del arqueo que sigue vigente para uno de los dos sitios conserva su recogida.
+    if (mio && R.clavesRecogida) recuento.clavesRecogida = Object.fromEntries(Object.entries(R.clavesRecogida).map(([m, k]) => [es(m), k]));
     // Aparte según un sitio, y el otro contado en otro momento sin decir nada de ella: puede haber acabado allí.
     for (const y of Object.values(recuento.recogida)) y.callan = ['casa', 'estanco'].filter((s) => y.no && usa[s] && !y.en.includes(s) && usa[s].cuando !== y.no).map((s) => ({ sitio: s, cuando: usa[s].cuando }));
     // «Sin recogida» de una máquina de la que trae la hucha: sigue dentro, y ahí se cuenta.
@@ -338,7 +474,7 @@ export function antes(base, { filas: todas, avisos, actual, libro }, v, ahora, l
     for (const l of sacaE.dudosas) aparte.push({ texto: l.texto, importe: l.importe, estado: 'por confirmar: no está sumado' });
   }
   // Las facturas de Logista ya dicen cuánto se paga y qué día: si no está apuntado en ningún sitio, sale de ellas (S34).
-  const deF = revisarFacturas(saca, ls, { pagadas: [...diasPagados(v), base.pagada, ...[...deSaca.keys()].filter(pagadaE)], hoy, v, cerrados: base.ajustes.cerrado }), avisosF = deF.avisos;
+  const deF = revisarFacturas(saca, ls, { pagadas: [...diasPagados(v), base.pagada, ...[...deSaca.keys()].filter(pagadaE)], hoy, v, cierre:base.ajustes.turnos.at(-1)?.cierra, cerrados: base.ajustes.cerrado }), avisosF = deF.avisos;
   // Lo que se dudaba de una saca deja de importar si la que toca es otra, y que falte el importe solo se dice si tampoco lo traen las facturas.
   if (deF.deFacturas && dudas.includes('Cuánto es la saca')) dudas.splice(dudas.indexOf('Cuánto es la saca'), 1);
   saca = deF.saca; dudas.push(...deF.dudas); if (saca?.excel && !saca.oficial && !saca.lineas.length) dudas.push('Cuánto es la saca');
@@ -362,7 +498,8 @@ export function antes(base, { filas: todas, avisos, actual, libro }, v, ahora, l
   // Un pago parcial comunicado por dos vías solo se une por decisión y código.
   // El importe y la fecha sirven para advertir, no identifican el pago.
   const esParte = f => f.estado==='pagado' && f.codigo && (f.clave==='prestamo' || /^PARTE-/i.test(f.codigo));
-  const {grupos,reunidos,omitirManuales,sitios:sitiosGrupo,reservado,origenArchivo}=gruposDePago(deE.filter(f=>f.estado==='pagado' && f.importe>0 && con(f).con!=='aparte'),v,dudas,asociados);
+  const cortes={caja:recuento?.cuando??'',banco:fotos.filter(f=>f.sitio==='banco').map(f=>f.cuando).sort()[0]??''};
+  const {grupos,reunidos,omitirManuales,sitios:sitiosGrupo,reservado,origenArchivo}=gruposDePago(deE.filter(f=>f.estado==='pagado' && f.importe>0 && con(f).con!=='aparte'),v,dudas,asociados,cortes);
   for (let i=M.length-1;i>=0;i--) {
     const k=M[i].claveAgrupada;
     if (omitirManuales.has(k)) M.splice(i,1);
@@ -376,7 +513,8 @@ export function antes(base, { filas: todas, avisos, actual, libro }, v, ahora, l
   // en una de las dos fuentes, no basta la distancia entre esas dos fechas.
   const comparar = (p,f) => {
     if (!p.importe || p.importe!==f.importe || p.con==='aparte' || con(f).con==='aparte' || p.recibo || p.pagado==='ya') return false;
-    if (esParte(f) && p.pagado) return cerca(dia(p.pagado),f.dia);
+    if (p.pagado && f.estado==='pagado' && (esParte(f) || p.de===enDe(f)))
+      return cerca(dia(p.pagado),f.dia,esParte(f)?60:3);
     if (!f.dia || plano(p.texto)!==plano(f.texto)) return false;
     // Dos vencimientos cercanos merecen revisión. Si solo se conserva
     // el día del pago, incluir adelantos de hasta quince días sin mezclar meses.
@@ -547,11 +685,17 @@ const trasPagar = ({ pagadaLibro: p, ...d }) => { const viejo = (x) => (x.cuando
 export function juntarTodo(base, lecturas, v, ahora) {
   const l = actualDe(lecturas), ls = [...vigentes(lecturas).values()], hoy = dia(ahora);
   if (!l) {
-    const { saca, avisos, dudas, deFacturas, supuesta } = revisarFacturas(base.saca, ls, { pagadas: [...diasPagados(v), base.pagada], hoy, v, cerrados: base.ajustes.cerrado });
+    const { saca, avisos, dudas, deFacturas, supuesta } = revisarFacturas(base.saca, ls, { pagadas: [...diasPagados(v), base.pagada], hoy, v, cierre:base.ajustes.turnos.at(-1)?.cierra, cerrados: base.ajustes.cerrado });
     const b = { ...base, saca, ...(supuesta ? { pagada: [base.pagada, `${supuesta}T23:59`].filter(Boolean).sort().at(-1) } : {}), avisosMano: [...(base.avisosMano ?? []), ...avisos], dudas: [...(base.dudas ?? []), ...dudas], ...(deFacturas ? { prevision: preverMano(base, v, hoy, saca) } : {}) };
     return conCorte(conCobrados(conRecibos(componer(b, lecturas, ahora), lecturas, ls), lecturas), v);
   }
   const maquinas = ls.flatMap((x) => (x.tipo === 'valor' ? x.datos.huchas : x.tipo === 'recogidas' ? x.datos.hechas : [])).map((x) => x.maquina);
   const d = conCorte(trasPagar(conCobrados(conRecibos(despues(componer(antes({ ...base, maquinas: [...new Set(maquinas)] }, l.datos, v, ahora, ls), lecturas, ahora)), lecturas, ls), lecturas)), v);
+  if (l.datos.libro && lecturas.some(x=>x.tipo==='apuntes' && x.datos.xs.some(f=>f[4]==='devuelto'))) {
+    for (const x of gastos(lecturas).sin) {
+      if (x.importe<0 && !x.devuelto && x.aviso)
+        d.dudas.push('Comprobar la devolución del '+corta(x.dia)+' en '+x.nota+' · '+x.aviso);
+    }
+  }
   return l.datos.libro ? conLibro(d) : d;
 }

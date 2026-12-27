@@ -130,6 +130,14 @@ export function aMano(base, manuales, hoy, v = vivos(manuales)) {
   // `dicho`: lo que se decide cuando un aparato lo da por pagado y otro lo completa. Va en el mismo pago: si los dos aparatos deciden distinto, se ve, y no se pierde la fecha.
   const todos = lista(v, 'pago'), yaPagado = (p) => !p.variantes && p.datos.dicho === 'pagado', pagadosYa = todos.filter(yaPagado).map((p) => ({ ...p.datos, ...deDonde(p), pagado: 'ya', ...(p.varios ? { es: undefined, noSon: undefined, distinto: undefined, sinDecir: true } : {}) }));
   const conflictos = [];
+  // La saca y su corte pueden llegar de aparatos distintos. La hora de
+  // registro no importa. Solo se identifica el pago por la misma saca.
+  const marcas = sacas.filter(s => s.datos.pagada === pagada);
+  const mismoCorte = contado?.saca && contado.pagada && pagada >= contado.cuando && pagada !== contado.pagada &&
+    marcas.length === 1 && !marcas[0].varios && marcas[0].datos.pago === contado.saca;
+  const revisarCorte = mismoCorte && pagada > contado.cuando
+    ? `Revisar las horas de la saca del ${corta(contado.saca)}. El pago del ${corta(pagada)} a las ${pagada.slice(11)} figura después del corte del ${corta(contado.cuando)} a las ${contado.cuando.slice(11)}` : '';
+  if (revisarCorte) conflictos.push(revisarCorte);
   const recibosAntiguos = {};
   for (const p of lista(v,'pago')) {
     if (p.variantes?.some(q=>!q.datos) && p.variantes.some(q=>q.datos?.dicho==='pagado'))
@@ -173,7 +181,8 @@ export function aMano(base, manuales, hoy, v = vivos(manuales)) {
   const vistosV = lista(v, 'visto'), claros = vistosV.filter((x) => !x.varios || mismoVisto(v.get(x.clave))), dadosPorPagados = Object.fromEntries(claros.map((x) => [x.clave, x.datos.iguales]));
   // `dichosPagados`: todos, aunque la lista haya cambiado. `dadosExactos`: los dichos desde la 57, que guarda el nombre tal cual. Los de antes pueden ser de otro de nombre casi igual.
   const dichosPagados = vistosV.map((x) => x.clave), dadosExactos = claros.filter((x) => v.get(x.clave).distintos.some((m) => m.datos.exacto)).map((x) => x.clave);
-  return { ...base, ...(conflictos.length ? { dudas:[...(base.dudas??[]), ...new Set(conflictos)], recibosAntiguos } : {}), avisosMano, dadosPorPagados, ...(pagadosYa.length ? { pagadosYa } : {}), ...(dichosPagados.length ? { dichosPagados, dadosExactos } : {}), saca, pagada, recuento: contado, recuentoDudoso: duda ? mismos[0].cuando : undefined, cambio, pagos, entradas, movidos, recogidas: [...recogidas, ...recogidasMano], prevision, clases };
+  return { ...base, ...(mismoCorte ? { pagoConCorte: pagada, revisarCorte } : {}),
+    ...(conflictos.length ? { dudas:[...(base.dudas??[]), ...new Set(conflictos)], recibosAntiguos } : {}), avisosMano, dadosPorPagados, ...(pagadosYa.length ? { pagadosYa } : {}), ...(dichosPagados.length ? { dichosPagados, dadosExactos } : {}), saca, pagada, recuento: contado, recuentoDudoso: duda ? mismos[0].cuando : undefined, cambio, pagos, entradas, movidos, recogidas: [...recogidas, ...recogidasMano], prevision, clases };
 }
 
 export function movimientosDe(movimientos, origen='apuntado a mano') {

@@ -259,17 +259,22 @@ export function vigentes(lecturas) {
 
 // Lee un montón de archivos juntos. No guarda nada: devuelve qué ha pasado con cada uno y las lecturas nuevas.
 export const huellaDe = huella;
-export async function leerArchivos(archivos, lecturas, turnos, cierres = null) {
+export async function leerArchivos(archivos, lecturas, turnos, indice = null) {
   const nuevas = [], res = [];
   for (const f of archivos) {
-    const di = (estado, texto) => res.push({ archivo: f.name, estado, texto }); let suyo = null;
+    const esperado = indice?.get(f);
+    const di = (estado, texto) => res.push({ archivo: f.name, estado, texto });
+    let suyo = null;
     try {
+      if (f.size > MAXIMO && esperado) { di('error', 'El documento del índice supera el tamaño permitido. Revisa el original'); continue; }
       if (f.size > MAXIMO) { di('desconocido', 'Es demasiado grande para ser uno de los de cada mañana'); continue; }
       const bytes = new Uint8Array(await f.arrayBuffer()), firma = await completa(bytes);
-      if (cierres?.has(f) && cierres.get(f) !== firma) {
-        di('error','El cierre no coincide con su índice. Falta recuperar el original');
+      if (esperado && esperado.huella !== firma) {
+        const que = esperado.clase === 'cierre' ? 'El cierre' : 'El documento';
+        di('error', que + ' no coincide con su índice. Falta recuperar el original');
         continue;
       }
+      if (esperado) esperado.comprobado = true;
       const id = firma.slice(0,32), todas = [...lecturas, ...nuevas], ya = todas.filter((l) => l.id.replace(/\++$/, '') === id), banco = ya.some((l) => l.tipo === 'banco');
       // Metido con una versión que guardaba menos cosas, se puede volver a meter. El informe por producto entra con otra marca; del banco, solo los movimientos que falten.
       if (!banco && ya.some((l) => l.tipo !== 'productos' || (l.datos.deja && l.datos.act))) { di('repetido', nuevas.some((l) => l.id === id) ? 'Es igual que otro de los que acabas de meter' : 'Ya estaba metido'); continue; }

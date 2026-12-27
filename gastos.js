@@ -34,32 +34,116 @@ export function gastos(lecturas, { desde = DESDE, movs = [] } = {}) {
   // Lo que ha salido del banco o de la caja y nadie ha dicho qué es. Cada línea del libro explica un movimiento, no dos, y solo del sitio que dice.
   const usado = new Set(), explica = (q) => (['gasto', 'casa'].includes(q.clave) ? !['devuelto', 'genero'].includes(q.caso) : ['pago', 'prestamo'].includes(q.clave) && q.estado === 'pagado');
   const deAhi = (q, c) => { const p = plano(q.donde ?? ''); return !p || (c ? /^banco\b/.test(p) && (!/\d{4}/.test(p) || p.includes(c)) : ['estanco', 'tienda'].includes(p)); }, lejos = (q, f) => Math.abs(diasEntre(q.dia, f));
-  const libres = (x) => filas.filter((q) => !usado.has(q) && explica(q) && deAhi(q, x.cuenta) && lejos(q, x.dia) <= 5).sort((a, b) => lejos(a, x.dia) - lejos(b, x.dia)), usa = (x, ys) => { if (ys?.length) { x.ys = ys; for (const y of ys) usado.add(y); } };
-  // De una cuenta propia a otra: sale de una y entra lo mismo en la otra. No es un gasto.
-  const entra = bancos.flatMap(([c, xs]) => xs.filter((x) => x.importe > 0 && ['transferencia', 'bizum'].includes(x.clase)).map((x) => ({ ...x, c }))), propio = (x) => { const y = x.cuenta && ['transferencia', 'bizum', 'otro'].includes(x.clase) && entra.find((q) => !q.ya && q.c !== x.cuenta && q.importe === x.importe && cerca(q.dia, x.dia, 0, 3)); if (y) y.ya = true; return Boolean(y); };
-  const vueltos = bancos.flatMap(([c, xs]) => xs.filter((x) => x.clase === 'devuelto' && x.importe > 0).map((x) => ({ ...x, c }))), volvio = (x) => { const y = vueltos.find((q) => !q.ya && q.c === x.cuenta && q.importe === x.importe && cerca(q.dia, x.dia, 0, 10)); if (y) y.ya = true; return y; };
-  const salen = [], sin = [], dicho = (m) => movs.find((q) => q.aMano && q.cuando === m.cuando && q.importe === m.importe)?.clase ?? claseDe(m.concepto);
+  const libres = (x) => filas.filter((q) => !usado.has(q) && explica(q) && (x.clase !== 'recibo' || q.dia >= desde) && deAhi(q, x.cuenta) && lejos(q, x.dia) <= 5).sort((a, b) => lejos(a, x.dia) - lejos(b, x.dia)), usa = (x, ys) => { if (ys?.length) { x.ys = ys; for (const y of ys) usado.add(y); } };
+  // Solo se cotejan transferencias entre cuentas. Un Bizum puede ser una venta independiente.
+  const entra = bancos.flatMap(([c, xs]) => xs.filter((x) => x.importe > 0 && x.clase === 'transferencia').map((x) => ({ ...x, c })));
+  const propio = (x) => {
+    const y = x.clase === 'transferencia' && entra.find((q) => !q.ya && q.c !== x.cuenta && q.importe === x.importe && cerca(q.dia, x.dia, 0, 3));
+    if (y) y.ya = true;
+    return Boolean(y);
+  };
+  const salen = [], sin = [];
   for (const [c, xs] of bancos) for (const x of xs) {
     // Lo que cobra Logista es género, menos el alquiler de Strator. Si llega un cargo de ese importe sin su factura, se dice.
     const alquiler = x.clase === 'logista' && facturas.some((f) => f.importe === -x.importe);
     if (x.dia < desde || x.importe >= 0 || (x.clase === 'logista' && !alquiler) || ['comision', 'sacado'].includes(x.clase) || facturas.some((f) => f.importe === -x.importe && cerca(x.dia, f.vence, 3, 15))) continue;
     salen.push({ dia: x.dia, importe: -x.importe, texto: alquiler ? 'Parece el alquiler de Strator: falta su factura' : nombreBanco(x.clase, x.importe), nota: `banco ···${c}`, cuenta: c, n: x.n, clase: x.clase });
   }
-  // De la caja, todo menos lo que se guarda, el cambio de las máquinas y los Bizum. Si el concepto no se entiende, también sale.
-  for (const l of ls.filter((q) => q.tipo === 'diario')) for (const m of l.datos.fondos) if (m.importe < 0 && dia(m.cuando) >= desde && !['guardado', 'cambio', 'bizum'].includes(dicho(m))) salen.push({ dia: dia(m.cuando), importe: -m.importe, texto: m.concepto || m.etiqueta || 'Salida de la caja', nota: 'caja' });
+  // El cierre ya descuenta estas salidas. Solo se pide identificarlas, una vez por turno.
+  const diarios = new Map(ls.filter(l => l.tipo === 'diario').map(l => [l.datos.desde, l.datos.fondos]));
+  const manuales = new Map(movs.filter(m => m.aMano && m.clave).map(m => [m.clave, m.clase]));
+  const deCaja = (turno, fondos, sinDiario) => {
+    const veces = new Map();
+    for (const m of fondos) {
+      if (m.importe >= 0 || dia(m.cuando) < desde) continue;
+      const n = (veces.get(m.importe) ?? 0) + 1;
+      veces.set(m.importe, n);
+      const clase = manuales.get(`salida|${turno}|${m.importe}|${n}`) ??
+        movs.find(q => q.aMano && !q.clave && q.cuando === m.cuando && q.importe === m.importe)?.clase ?? claseDe(m.concepto);
+      if (['guardado', 'cambio', 'bizum'].includes(clase)) continue;
+      salen.push({ dia: dia(m.cuando), importe: -m.importe, texto: m.concepto || m.etiqueta || 'Salida de la caja', nota: 'caja',
+        ...(sinDiario ? { aviso: 'figura en el cierre y falta el detalle del diario' } : {}) });
+    }
+  };
+  for (const [turno, fondos] of diarios) deCaja(turno, fondos, false);
+  for (const { datos: c } of ls.filter(l => l.tipo === 'cierre')) {
+    if (diarios.get(c.desde)?.some(m => m.importe < 0)) continue;
+    const fondos = c.otros.filter(o => o.texto !== 'Fondo de caja' && o.importe < 0)
+      .map(o => ({ cuando: c.hasta, concepto: o.texto || '', importe: o.importe }));
+    deCaja(c.desde, fondos, true);
+  }
+  // El banco puede devolver un recibo semanas después. Si hay varios candidatos,
+  // queda por identificar la devolución y se mantienen visibles los cargos.
+  const recibos = Map.groupBy(salen.filter(x => x.clase === 'recibo'), x => x.cuenta + '|' + x.importe);
+  // Solo para contrastar devoluciones. Los movimientos anteriores al libro
+  // no pasan a ser gastos de este ejercicio por tener el mismo importe.
+  const previos = bancos.flatMap(([cuenta,xs]) => xs.filter(x => x.dia < desde && x.clase === 'recibo' && x.importe < 0)
+    .map(x => ({ ...x, cuenta, importe:-x.importe })));
+  const pendientesDeCargo = [], quitados = new Set();
+  const fechaCargo = f => corta(f) + '/' + f.slice(0,4);
+  // Reservar primero las coincidencias exactas para que una duda posterior no
+  // se lleve el apunte de otro recibo. Una fecha aproximada no basta.
+  const abonos = bancos.flatMap(([c,xs]) => xs.filter(v => v.clase === 'devuelto' && v.importe > 0 && v.dia >= desde)
+    .map(v => ({c,v})));
+  const anotaciones = filas.filter(q => q.dia >= desde && ['gasto','casa'].includes(q.clave) && q.caso === 'devuelto');
+  const asignada = new Map();
+  const compatible = (q,c,v) => deAhi(q,c) && q.importe === v.importe;
+  for (const q of [...anotaciones].sort((a,b) => Number(!!b.donde)-Number(!!a.donde))) {
+    if (q.estado === 'por confirmar') continue;
+    const opciones = abonos.filter(({c,v}) => !asignada.has(v) && compatible(q,c,v) && q.dia === v.dia);
+    if (!opciones.length || new Set(opciones.map(x => x.c)).size !== 1) continue;
+    asignada.set(opciones[0].v,q);
+    quitados.add(q);
+  }
+  for (const {c,v} of abonos) {
+    const posibles = (recibos.get(c + '|' + v.importe) ?? []).filter(x => !x.vuelto && x.n < v.n && x.dia <= v.dia);
+    const antes = previos.filter(x => x.cuenta === c && x.importe === v.importe && x.n < v.n && x.dia <= v.dia);
+    if (posibles.length === 1 && !antes.length) posibles[0].vuelto = v;
+    else if (!asignada.has(v)) {
+      // La proximidad es una pista para el responsable, nunca una orden de anotación.
+      // Mismo criterio a ambos lados de enero. Seis semanas solo limitan la
+      // pista de fecha. No convierten una coincidencia en un gasto confirmado.
+      const todos = [...posibles, ...antes];
+      const cercanos = todos.filter(x => cerca(x.dia,v.dia,10,0));
+      const pistas = cercanos.length ? cercanos : todos.filter(x=>cerca(x.dia,v.dia,42,0));
+      const aviso = pistas.length > 1
+        ? 'hay varios recibos iguales y falta saber cuál ha devuelto el banco' +
+          (pistas.some(x=>x.dia<desde) ? ' · fechas posibles ' + [...new Set(pistas.map(x=>fechaCargo(x.dia)))].join(', ') : '')
+        : 'no aparece un cargo inequívoco para este abono. Falta comprobar el recibo';
+      const duda = { dia:v.dia, n:v.n, cuenta:c, importe:-v.importe, texto:'Recibo devuelto', nota:`banco ···${c}`, aviso };
+      if (pistas.length === 1) pendientesDeCargo.push([duda,pistas[0],todos.length]);
+      sin.push(duda);
+    }
+  }
   // Primero los que coinciden uno a uno, y los recibos devueltos al final: la línea es del que se ha pagado de verdad. Después, los cargos repartidos en varias líneas del mismo día.
-  for (const x of salen) x.vuelto = x.cuenta ? volvio(x) : undefined;
   for (const x of [...salen.filter((q) => !q.vuelto), ...salen.filter((q) => q.vuelto)]) usa(x, libres(x).filter((q) => q.importe === x.importe).slice(0, 1));
   for (const x of salen) if (!x.ys && !x.vuelto) for (const xs of Map.groupBy(libres(x), (q) => q.dia).values()) if (!x.ys) usa(x, juntan(xs, x.importe));
+  for (const [duda, cargo, cuantos] of pendientesDeCargo) {
+    const nombre = cargo.ys?.length === 1 ? ' «' + cargo.ys[0].texto + '»' : '';
+    const antes = cargo.dia < desde ? ' anterior al libro' : '';
+    duda.aviso = (cuantos>1 ? 'hay varios recibos iguales. ' : '') + 'Podría ser el cargo' + antes + nombre +
+      ' del ' + fechaCargo(cargo.dia) + '. Hay que confirmar cuál ha vuelto';
+  }
   // Lo sacado del cajero no es un gasto. Si fue para casa, hay que decirlo: aquí solo se recuerda.
   const sacado = bancos.flatMap(([c, xs]) => xs.filter((x) => x.clase === 'sacado' && x.importe < 0 && x.dia >= desde).map((x) => ({ dia: x.dia, importe: -x.importe, cuenta: c }))).filter((x) => { usa(x, libres(x).filter((q) => q.importe === x.importe).slice(0, 1)); return !x.ys; });
-  const quitados = new Set();
   for (const { ys, vuelto, clase, ...x } of salen) {
     if (vuelto) {
       // Apuntado y devuelto por el banco: hace falta otra línea que lo quite. Si nunca se apuntó, no hay nada que decir.
-      const f = ys?.[0], de = f && deQuien(f); if (!de || f.caso === 'no es gasto') continue;
-      const y = filas.find((q) => !quitados.has(q) && ['gasto', 'casa'].includes(q.clave) && q.caso === 'devuelto' && q.importe === x.importe && cerca(q.dia, vuelto.dia, 5, 15)); if (y) quitados.add(y);
-      else sin.push({ ...x, dia: vuelto.dia, n: vuelto.n, importe: -x.importe, texto: 'Recibo devuelto', devuelto: { texto: f.texto, de } });
+      const f = ys?.[0], de = f && deQuien(f);
+      if (!f || f.caso === 'no es gasto') continue;
+      if (!de) {
+        sin.push({ ...x, dia:vuelto.dia, n:vuelto.n, importe:-x.importe, texto:'Recibo devuelto',
+          aviso:'el banco ha devuelto el cargo del ' + fechaCargo(x.dia) + ' de «' + f.texto +
+            '», que consta como pagado. Comprobar si sigue pendiente' });
+        continue;
+      }
+      const exacta = asignada.get(vuelto);
+      if (exacta && deQuien(exacta) === de) continue;
+      const duda = exacta || anotaciones.some(q => !quitados.has(q) && compatible(q,x.cuenta,vuelto) && cerca(q.dia,vuelto.dia,5,15));
+      sin.push({ ...x, dia: vuelto.dia, n: vuelto.n, importe: -x.importe, texto: 'Recibo devuelto',
+        ...(duda ? { aviso:'ya hay un abono parecido. Comprobar de qué cuenta es y a quién corresponde. ' +
+          'La fecha del abono en el banco es el ' + fechaCargo(vuelto.dia) }
+          : { devuelto: { texto: f.texto, de, cargo: x.dia } }) });
     } else if (!ys && !propio({ ...x, clase })) sin.push(x);
   }
   // Pistas para quien lo apunta. Nada se apunta solo: un pago pendiente que parece ese, una línea sin usar que puede ser la misma, o lo que se dijo otra vez que salió igual.
@@ -72,7 +156,7 @@ export function gastos(lecturas, { desde = DESDE, movs = [] } = {}) {
   const por = (a, b) => b.dia.localeCompare(a.dia); return { hechos: hechos.sort(por), dudosos: dudosos.sort(por), sin: sin.sort(por), sacado, meses: [...new Set([...hechos, ...dudosos, ...sin].map((x) => x.dia.slice(0, 7)))].sort().reverse() };
 }
 // La pista, en una frase. Vale para la pantalla y para el Excel.
-export const dicePista = (x) => (x.devuelto ? `«${x.devuelto.texto}» está apuntado y el banco lo ha devuelto` : x.pendiente ? `parece «${x.pendiente.texto}», que está puesto como pendiente` : x.quiza ? `puede ser «${x.quiza.texto}», ya apuntado con fecha del ${corta(x.quiza.dia)}` : x.como ? `puede ser «${x.como.texto}», como el ${corta(x.como.dia)}` : '');
+export const dicePista = (x) => [x.aviso, x.devuelto ? `«${x.devuelto.texto}» está apuntado y el banco lo ha devuelto${x.devuelto.cargo ? ' · cargo del ' + corta(x.devuelto.cargo) + '/' + x.devuelto.cargo.slice(0,4) : ''}` : x.pendiente ? `parece «${x.pendiente.texto}», que está puesto como pendiente` : x.quiza ? `puede ser «${x.quiza.texto}», ya apuntado con fecha del ${corta(x.quiza.dia)}` : x.como ? `puede ser «${x.como.texto}», como el ${corta(x.como.dia)}` : ''].filter(Boolean).join(' · ');
 
 // Un mes, junto por conceptos, de más a menos. El género que se lleva a casa no es dinero: va aparte.
 export function mes(g, m) {

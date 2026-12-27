@@ -81,13 +81,21 @@ export function diceActualizar({ hay, permiso, fallo, sinHoja, libro, nuevo, de,
   return { texto: `${bien ? 'Actualizado. ' : ''}${xs.join(' ')}`.trim(), bien };
 }
 
+export function resumenRegistro({ registro = [], totalRegistro } = {}) {
+  if (!registro.length) return '';
+  // En las lecturas antiguas con veinte líneas no sabemos cuántas más había.
+  const n = registro.length, total = totalRegistro ?? (n < 20 ? n : null);
+  const cantidad = total === n ? (n === 1 ? '1 apunte' : n + ' apuntes') : 'Últimos ' + n + (total ? ' de ' + total : ' · total sin comprobar');
+  return 'Apuntado por el chat · ' + cantidad + ' · ' + registro[0].fecha;
+}
+
 export function pintarCarpeta(l, d) {
   const pide = faltaPermiso(), libro = Boolean(l?.datos.libro);
   const problema = pide || sabe.fallo || sabe.falloDia || sabe.sinHoja;
   $('estadoLectura').textContent = problema ? 'Última lectura sin comprobar. ' + (sabe.fallo || (pide ? 'Falta permiso para leer la carpeta.' : 'Hay archivos pendientes de revisar.')) : '';
   const registro = l?.datos.registro ?? [];
   $('registroChat').hidden = !registro.length;
-  $('resumenChat').textContent = registro.length ? 'Apuntado por el chat · ' + registro[0].fecha : '';
+  $('resumenChat').textContent = resumenRegistro(l?.datos);
   $('listaChat').replaceChildren(...registro.map((r) => {
     const li = document.createElement('li');
     const titulo = r.tipo === 'recuento' ? 'Contado' : r.concepto;
