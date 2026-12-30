@@ -23,5 +23,15 @@ export const huecos = (xs) => xs.flatMap((x, i) => (i && xs[i - 1].saldo + x.imp
 // De un archivo recién leído, lo que no se tenía. `cuando`: de qué momento es el archivo.
 export function apuntesNuevos(lecturas, cuenta, xs, cuando) {
   const ya = new Map((apuntesDe(lecturas).get(cuenta) ?? []).map((x) => [x.n, x]));
-  return xs.filter(([n, f, i, s, c]) => { const x = ya.get(n); return !x || (cuando > x.cuando && (x.dia !== f || x.importe !== i || x.saldo !== s || x.clase !== c)); });
+  const tipos = new Map(lecturas.filter(l=>l.tipo==='apuntes' && l.datos.cuenta===cuenta)
+    .map(l=>[l.id,new Map(l.datos.xs.map(f=>[f[0],f[5]]))]));
+  return xs.filter(([n,f,i,s,c,tipo])=>{
+    const x=ya.get(n);
+    if (!x) return true;
+    const igual=x.dia===f && x.importe===i && x.saldo===s && x.clase===c;
+    if (!igual) return cuando>x.cuando;
+    const anterior=tipos.get(x.de)?.get(n);
+    // El mismo número puede pasar de ingreso genérico a cajero o al revés.
+    return c==='cajero' && !!tipo && anterior!==tipo && (cuando>x.cuando || (!anterior && cuando===x.cuando));
+  });
 }

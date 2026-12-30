@@ -2,14 +2,14 @@
 // y un almacén de ensayo que solo existe en este ordenador. Sin ninguna, lo apuntado se queda en el aparato.
 import * as almacen from './almacen.js';
 import { guarda, saca, abrirLlave } from './cofre.js';
-import { ida, revisar, canjear, renovar, hayGoogle, RETIRADO, NO_VALE } from './permiso.js';
+import { ida, revisar, canjear, renovar, hayGoogle, vencida, RETIRADO, NO_VALE } from './permiso.js';
 import { hacerPase, leerPase, abrirPase } from './pase.js';
 import { abrirDrive } from './drive.js';
 
-const cliente = await fetch(new URL('./conexion.json', import.meta.url)).then((r) => r.json()).then((c) => c.cliente, () => '');
+const cliente = await fetch(new URL('./conexion.json', import.meta.url)).then((r) => r.json()).then((c) => typeof c?.cliente === 'string' ? c.cliente.trim() : '', () => '');
 export const conGoogle = !!cliente;
 // En la página publicada no hay almacén de ensayo: allí no se pide ni se manda ninguna caja sin Google.
-const ENSAYO = !conGoogle && /^(localhost|127\.0\.0\.1|.+\.localhost)$/.test(location.hostname);
+export const ENSAYO = !conGoogle && /^(localhost|127\.0\.0\.1|.+\.localhost)$/.test(location.hostname);
 export let hayAlmacen = ENSAYO || (conGoogle && !!(await almacen.leerAjuste('google'))?.puesto);
 
 // ---- El permiso de Google de este aparato
@@ -53,6 +53,9 @@ export function vuelta() {
     pendiente = revisar({ apunte, q });
   })();
 }
+// Un intento que no volvió: «viva» mientras Google pueda devolverlo; «vencida» cuando ya no se podría terminar.
+export async function aMedias() { const a = await almacen.leerAjuste('ida'); return !a ? '' : vencida(a) ? 'vencida' : 'viva'; }
+export const abandonarIda = () => almacen.quitarIda(vencida);
 export const llegando = async () => { await llegada?.catch(() => {}); };
 async function terminar() {
   const p = pendiente, de = tengo.antes || tengo.cuenta; pendiente = null;

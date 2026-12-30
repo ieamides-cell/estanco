@@ -21,7 +21,7 @@ function paraPagar(p, debe, cambio) {
     nota(p.queda ? `Te quedan ${euros(p.queda)}${quedan ? `: ${quedan}${p.vuelta ? ', y la vuelta' : ''}` : ''}.` : 'No te queda nada de lo contado.'), ...(cambio && p.queda < cambio ? [nota(`Es menos que el cambio que no se toca, ${euros(cambio)}.`, 'aviso')] : [])];
 }
 export function pintarDonde(x) {
-  const p = x && porSitios(x.d, x.r), abiertos = new Set([...$('filasDonde').querySelectorAll('details[open]')].map((q) => q.dataset.id));
+  const p = x && !x.d.dudas?.length && !x.d.recuento?.abierta && porSitios(x.d, x.r), abiertos = new Set([...$('filasDonde').querySelectorAll('details[open]')].map((q) => q.dataset.id));
   $('donde').hidden = !p; if (!p) { olvidarDonde(); return; }
   $('resumenDonde').textContent = p.total == null ? 'Falta algún dato' : `Se supone que hay ${euros(p.total)} en total`;
   $('filasDonde').replaceChildren(...p.sitios.map((s) => {

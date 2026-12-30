@@ -858,7 +858,7 @@ function mueve(cont) {
 // ---- Entradas y salidas de la caja que el concepto no explica (S7, S13), y lo que se recuerda de cada concepto (S15)
 const CUENTAN = ['guardado', 'prestamo']; // suman dinero: valen solo para esa vez. Lo demás se recuerda para el mismo concepto
 // Los mismos que mira la cuenta: de lo que ya no cuenta no se pregunta.
-const porExplicar = () => (ctx.r?.movs ?? []).filter((m) => (m.importe > 0 || !m.clase || m.aMano));
+const porExplicar = () => (ctx.r?.movs ?? []).filter((m) => (m.importe > 0 || (!m.clase && !m.alBanco) || m.aMano));
 const recordados = () => [...lista(ctx.v, 'concepto'), ...lista(ctx.v, 'entrada')].sort((a, b) => a.clave.localeCompare(b.clave));
 function salidas(cont) {
   const ul = el('ul', 'puestos'), hay = porExplicar(), viejos = recordados();
@@ -884,7 +884,9 @@ function ingresos(cont) {
   for (const x of [...ctx.d.ingresados].reverse()) {
     const li = el('li'), bs = el('div', 'botones');
     for (const [k, t] of [['dentro', 'Sí, descontarlo'], ['fuera', 'No, ya está fuera']]) bs.append(boton(t, () => guardar([[x.clave, { clase: k }]]), x.de === k ? 'corto puesto' : 'corto'));
-    li.append(el('b', '', `${larga(x.dia)}: ${euros(x.importe)}`), el('small', '', x.aMano ? 'dicho a mano' : x.de ? 'quitado solo: es un ingreso en cajero posterior al recuento' : 'sin decir: puede estar dos veces'), bs); ul.append(li);
+    const detalle=x.cuenta ? ' · Cuenta '+x.cuenta+(x.n!=null ? ' · Apunte '+x.n : '') : '';
+    const estado=x.motivo || (x.aMano ? 'dicho a mano' : x.de ? 'quitado solo: es un ingreso en cajero posterior al recuento' : 'sin decir: puede estar dos veces');
+    li.append(el('b', '', larga(x.dia)+': '+euros(x.importe)), el('small', '', estado+detalle), bs); ul.append(li);
   }
 }
 
@@ -924,7 +926,7 @@ function filas() {
   const pend = d.pagos.filter((p) => !p.pagado), sinF = pend.filter((p) => !p.vence).length, cual = Object.keys(d.dudosos ?? {}).filter((k) => d.dudosos[k].length || r.porAclarar?.includes(k)).length;
   pon('pagos', 'Otros pagos', pagos, cual ? `${cual} por decir cuál es` : !pend.length ? 'ninguno' : sinF ? `${pend.length}, ${sinF} sin fecha` : `${pend.length}`, sinF + cual > 0);
   pon('mueve', 'Dinero que entra o cambia de sitio', mueve, '');
-  const mov = porExplicar(), sin = mov.filter((m) => !m.clase).length, ing = d.ingresados ?? [], duda = ing.filter((x) => !x.de).length;
+  const mov = porExplicar(), sin = mov.filter((m) => !m.clase).length, ing = d.ingresados ?? [], duda = ing.filter((x) => !x.de || x.pendiente).length;
   if (mov.length || recordados().length) pon('salidas', 'Entradas y salidas de la caja', salidas, sin ? `${sin} sin explicar` : mov.length ? 'explicadas' : '', sin > 0);
   if (ing.length) pon('ingresos', 'Ingresos en el banco', ingresos, duda ? `${duda} sin decir` : `${ing.length}`, duda > 0);
   const en = d.entraron ?? [], sinDe = en.filter((x) => !x.de).length;
@@ -957,7 +959,9 @@ export function pintarMano(nuevo) {
 }
 // Devuelve si había algo que poner a mano. Si no, lo que falta viene en los archivos.
 export function abrirLoQueFalta() {
-  const f = [...montadas.values()].find((x) => x.falta); if (!f) return false;
+  const pendientes = ctx?.d?.ingresados?.some(x=>x.pendiente);
+  const f = pendientes ? montadas.get('ingresos') : [...montadas.values()].find((x) => x.falta);
+  if (!f) return false;
   document.getElementById('detalleMano').open = true; f.caja.open = true;
   // Sin decir quién apunta no se puede guardar: se enseña eso primero.
   traer(document.getElementById('quienMano').value ? f.caja : document.getElementById('detalleMano'));

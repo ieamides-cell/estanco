@@ -41,15 +41,35 @@ $('anadir').addEventListener('click', async () => {
 });
 $('copiarEnlace').addEventListener('click', async () => { try { await navigator.clipboard.writeText(enlace); di('avisoCodigo', 'Enlace copiado. Ábrelo en el otro aparato', true); } catch { di('avisoCodigo', 'Este navegador no deja copiarlo. Usa la cámara'); } });
 
+// Ni un fallo de configuración ni un enlace con «ejemplo» en la web
+// deben ofrecer un alta independiente. Los ensayos locales la piden expresamente.
+export function admiteEjemplo() {
+  const { pase, pendiente } = puerta.estado();
+  return puerta.ENSAYO && !pase && !pendiente && !location.hash && /^[1-9]\d*$/.test(new URLSearchParams(location.search).get('ejemplo') ?? '');
+}
+
+// Un código o un retorno de Google puede desaparecer de la URL al leerlo.
+// Esa misma visita sigue reservada a la conexión, incluso si el código era malo.
+const visitaDirecta = !location.hash && !location.search;
+export function admiteCero() {
+  const { conGoogle, puesto, dentro, pase, pendiente } = puerta.estado();
+  return visitaDirecta && !location.hash && !location.search && conGoogle && !puesto && !dentro && !pase && !pendiente;
+}
+
 // Las pantallas de entrada. En un aparato nuevo: el código del que ya funciona, después Google y al final la contraseña.
 export function pintarEntrada() {
   const { conGoogle, puesto, dentro, pase, pendiente } = puerta.estado(), falta = conGoogle && !dentro && !(pase && pendiente);
-  $('formUnir').hidden = !conGoogle && !puesto; $('unirClave').hidden = falta;
+  $('formUnir').hidden = !conGoogle && !puesto && puerta.ENSAYO;
+  $('unirClave').hidden = falta || (!conGoogle && !puesto);
   $('conectarUnir').hidden = !conGoogle || !pase; $('conectarUnir').textContent = falta ? 'Conectar con Google' : 'Conectar con otra cuenta'; $('conectarUnir').classList.toggle('suave', !falta);
-  $('diceUnir').hidden = !falta;
-  // Con un código recibido solo se ofrece terminar: si no, alguien podría empezar de cero con otra contraseña y quedarse solo.
-  $('dejarPase').hidden = !pase; $('formNueva').hidden = $('formRecuperar').hidden = pase;
-  $('diceUnir').textContent = pase ? 'Ahora entra en la cuenta de Google donde se guardan las cajas. Después, escribe la contraseña de siempre.' : `${DONDE}. Lee el código que sale con la cámara de este, o abre aquí el enlace.`;
+  $('diceUnir').hidden = !falta && (conGoogle || puesto);
+  $('dejarPase').hidden = !pase;
+  $('formRecuperar').hidden = pase;
+  $('sinAcceso').hidden = !admiteCero();
+  $('formNueva').hidden = $('formNueva').inert = !admiteEjemplo();
+  $('diceUnir').textContent = !conGoogle ? 'No se ha podido preparar la conexión. Vuelve a abrir la aplicación con internet.'
+    : pase ? 'Entra con la cuenta de Google donde se guardan las cajas. Después escribe la contraseña de la aplicación.'
+    : `${DONDE}. Abre el código con la cámara de este aparato. Usa la cuenta de las cajas y después la contraseña de la aplicación.`;
 }
 export function pintarConexion(verdad, alCambiar, alPonerAlDia) {
   cambia = alCambiar; ponerAlDia = alPonerAlDia;
@@ -70,7 +90,7 @@ export async function llegar(en, empezado) {
   const r = await puerta.recibir();
   if (r !== null) { pintarEntrada(); di(en, r ? `Código recibido. ${empezado ? 'Escribe la contraseña' : 'Ahora conecta con Google'}` : 'El código no ha llegado entero o es antiguo. Haz otro en el aparato que ya funciona', r); }
   const v = puerta.vuelta(); if (!v) return;
-  try { await v; di(en, 'Falta un paso: escribe la contraseña para terminar', true); } catch (e) { if (!e.dicho) console.error(e); di(en, e.dicho ? e.message : 'No se ha podido terminar la conexión con Google. Prueba otra vez'); }
+  try { await v; di(en, 'Para terminar, escribe la contraseña de la aplicación', true); } catch (e) { if (!e.dicho) console.error(e); di(en, e.dicho ? e.message : 'No se ha podido terminar la conexión con Google. Prueba otra vez'); }
   pintarEntrada();
 }
 addEventListener('hashchange', () => { if (location.hash.startsWith('#pase=')) location.reload(); });

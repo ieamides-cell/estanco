@@ -26,6 +26,15 @@ button { margin-top: 14px; background: var(--lleno) linear-gradient(100deg, #3d2
 button.suave { background: var(--hoja); border-color: var(--borde); color: var(--violeta); }
 button:disabled { opacity: .5; }
 :focus-visible { outline: 3px solid var(--foco); outline-offset: 2px; }
+#sinAcceso { padding: 0 4px; color: var(--gris); font-size: 15px; }
+#sinAcceso summary { min-height: 48px; padding: 12px 0; cursor: pointer; font-weight: 600; }
+#sinAcceso p, #dialogoCero p { margin: 8px 0; }
+#dialogoCero { width: min(94%, 30rem); max-height: 92%; padding: 0; border: 0; border-radius: 16px; background: var(--hoja); color: var(--tinta); }
+#dialogoCero::backdrop { background: rgb(20 13 43 / .55); }
+#formCero { margin: 0; font-size: 16px; }
+#tituloCero { margin-top: 12px; font-size: 20px; }
+#cancelarCero { margin-top: 4px; }
+#crearCero { background: var(--rojo); color: var(--hoja); }
 .dos { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .grande { margin: 0 -16px 18px; padding: 20px 20px 18px; border-radius: 0 0 28px 28px; background: var(--petalos); box-shadow: 0 6px 20px rgb(60 30 150 / .28); color: #fff; }
 .grande button { background: #fff; border-color: #fff; color: #5a2bbd; }
@@ -245,7 +254,34 @@ html.tapado #saldoHoy { display: none; }
 #saldoHoy strong { text-align: right; font-variant-numeric: tabular-nums; }
 #saldoHoy .totalHoy { font-size: 18px; border-bottom: 1px solid #ffffff50; padding: 2px 0 8px; margin-bottom: 5px; }
 #estadoLectura:not(:empty) ~ #saldoHoy .totalHoy span::after { content: ' · anterior'; }
-#estadoLectura:not(:empty) ~ #cifra { opacity: .7; }
+#estadoLectura:not(:empty) ~ #comparacionSaca { opacity: .7; }
+/* Las dos cantidades siguen el mismo orden en móvil, letra grande y escritorio. */
+#comparacionSaca.compara { margin-top: 16px; }
+#escenarioSin { padding-bottom: 12px; border-bottom: 1px solid rgb(255 255 255 / .35); margin-bottom: 12px; }
+.rotuloSaca { font-size: 16px; font-weight: 500; }
+.compara :is(#sinOtros, #cifra) {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 9px;
+  line-height: 1.18; letter-spacing: -.015em; overflow-wrap: anywhere;
+  font-size: clamp(26px, 7.7vw, 36px); font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.compara #cifra { font-size: clamp(28px, 8.6vw, 40px); }
+.compara :is(#sinOtros, #cifra) span {
+  display: block; margin: 0; font-size: 17px; font-weight: 500;
+  letter-spacing: 0; text-transform: lowercase;
+}
+#sinOtros span::first-letter { text-transform: uppercase; }
+.compara #cifra2 { font-size: 15px; }
+#verPrevistos {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 14px 0 0;
+  min-height: 48px; padding: 11px 12px; border-radius: 14px; text-align: left;
+  font-size: 16px; color: #43199d; background: #fff;
+}
+#verPrevistos span { flex: 1 1 9em; }
+#totalPrevistos { margin-left: auto; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+#verPrevistos svg { flex: none; }
+#grupoPrevistos { scroll-margin-block-start: 76px; }
+#grupoPrevistos:focus { outline-offset: 4px; border-radius: 4px; }
+html.tapado :is(#sinOtros, #totalPrevistos) { filter: blur(16px); user-select: none; }
 html.tapado #listaChat { display: none; }
 #registroChat summary { padding: 12px 0 4px; font-size: 15px; }
 #listaChat { margin: 6px 0; max-height: 15rem; overflow: auto; font-size: 15px; }

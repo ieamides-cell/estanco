@@ -2,7 +2,7 @@ import { crearLlave, abrirLlave, cambiarLlave, cerrarCaja, abrirCaja, azar, b64,
 import { atenderCompartido, borrarCompartido, olvidarCompartido } from './compartir.js';
 import { loDeMedias, traerMedias, prepararMedias } from './medias.js';
 import { aCentimos, euros, corta, larga, dia, sumarDias, diasEntre } from './dinero.js';
-import { calcular, juntar, loQueFalta } from './saca.js';
+import { calcular, compararPagos, juntar, loQueFalta } from './saca.js';
 import { pagoCambiado, vivos, aMano, dato, previsto, festivo, abiertoAntes } from './mano.js';
 import { el, pintarMano, abrirLoQueFalta, abrirFila, olvidarMano, contador } from './apuntar.js';
 import { pintarMirar, olvidarMirar, diceDiferencia, diceRacha } from './mirar.js';
@@ -37,7 +37,7 @@ import { viajar } from './viaje.js';
 import { parientes, probar, abrirConNueva, yaNoVale, recerrar } from './mudanza.js';
 import { hacerCopia, leerCopia, abrirCopia, llavesDe, anotaCopia, fecha } from './copia.js';
 import { pintarRespaldo, olvidarRespaldo, copiarOriginales, resumen } from './respaldo.js';
-import { pintarEntrada, pintarConexion, llegar, decirConexion, olvidarConexion } from './conexion.js';
+import { admiteCero, admiteEjemplo, pintarEntrada, pintarConexion, llegar, decirConexion, olvidarConexion } from './conexion.js';
 import { pintarTickets, subirTickets, olvidarTickets, coger } from './foto.js';
 import { pintarAparatos, olvidarAparatos, avisarAparatos, yaSubido, nombreDe, momento } from './aparatos.js';
 
@@ -280,6 +280,31 @@ function fila(l, abierta) {
   s.append(...cuerpo); d.append(s, ...l.partes.map((p) => fila(p))); return d;
 }
 
+const diceSaldo = (n) => (n > 0 ? 'FALTAN ' : n < 0 ? 'SOBRAN ' : 'JUSTO ') + euros(Math.abs(n));
+function enDos(id, texto) {
+  const k = texto.indexOf(' ');
+  $(id).replaceChildren(el('span', '', texto.slice(0, k)), texto.slice(k));
+}
+
+function pintarComparacion(c) {
+  $('escenarioSin').hidden = $('rotuloCon').hidden = $('verPrevistos').hidden = !c;
+  $('comparacionSaca').classList.toggle('compara', !!c);
+  $('totalPrevistos').textContent = c ? euros(c.total) : '';
+  if (!c) { $('sinOtros').replaceChildren(); return; }
+  enDos('sinOtros', diceSaldo(c.sinOtros));
+  enDos('cifra', diceSaldo(c.conOtros));
+}
+
+// Se abre el desglose de la cuenta que dio las cifras. No hay un segundo
+// listado que pueda incluir un recibo ya abonado o una previsión sin fecha.
+$('verPrevistos').addEventListener('click', () => {
+  const h = $('grupoPrevistos');
+  if (!h || $('verPrevistos').hidden) return;
+  $('cuenta').querySelector('details').open = true;
+  traer(h);
+  h.focus({ preventScroll: true });
+});
+
 // El chat y la portada usan la misma distribución del dinero. Si alguna
 // cantidad falta, no se presenta la suma de las conocidas como un total.
 function resumenDeHoy(d, r) {
@@ -293,7 +318,7 @@ function resumenDeHoy(d, r) {
     linea.append(el('span','',nombre),el('strong','',importe == null ? 'Por comprobar' : euros(importe)));
     panel.append(linea);
   };
-  const motivo = r.incompleta?.find(t=>t.startsWith('El corte cero')) || d.dudas?.[0];
+  const motivo = r.dudaMinuto || r.incompleta?.find(t=>t.startsWith('El corte cero') || t.startsWith('Repetir el recuento') || t.startsWith('Confirmar la tarde del')) || d.dudas?.[0];
   if (motivo) {
     fila('Disponible',null,'totalHoy');
     panel.append(el('div','lugarHoy',motivo));
@@ -322,6 +347,7 @@ async function pintar(estado) {
   pintarTickets({ vivas: () => (maestra ? [{ familia: llave.familia, maestra }, ...familia.antes] : []), recordar: async (q) => { if (mia && mia.quien !== q) { mia.quien = q; await guardarMia(); } } });
   pintarQuien({ persona: mia.persona, ultimo: mia.quien, nombres: personas(contenidos()), verdad: deVerdad(), guardar: async (n) => { mia.persona = n; await guardarMia(); await pintar(); ponerAlDia(); } });
   if (!d) { // Aparato recién conectado: sin datos no se enseña ninguna cifra
+    pintarComparacion(null);
     pintarMirar(null); pintarMargen(null); pintarPlan(null); pintarHoy(null); pintarDonde(null); pintarMotor(null); pintarUltimo(null); pintarDesde(null); pintarGemelos(null); pintarDeja(null); pintarMaquinas(null); pintarGastos(null); pintarLibro(null);
     for (const i of ['titulo', 'dias', 'sin', 'fecha']) $(i).textContent = ''; for (const i of ['lineas', 'segun', 'avisos']) $(i).replaceChildren(); $('avisos').hidden = true;
     $('saldoHoy').replaceChildren(); $('saldoHoy').hidden = true;
@@ -329,23 +355,22 @@ async function pintar(estado) {
   }
   const r = calcular(d, apuntes());
   const ya = deVerdad() && !rescateSinRevisar() ? recienPagada(d, sabido()) : null; // recién pagada: empieza la cuenta de la siguiente
-  $('titulo').textContent = d.saca ? `Saca del ${larga(d.saca.pago)}` : ya ? `Saca ${ya.saca ? `del ${larga(ya.saca)}` : 'de hoy'}` : 'Próxima saca: sin apuntar';
-  const dice = (n) => (n >= 0 ? 'FALTAN ' : 'SOBRAN ') + euros(Math.abs(n));
-  const falta = r.incompleta.length > 0;
+  $('titulo').textContent = d.saca?.pago ? `Saca del ${larga(d.saca.pago)}` : ya ? `Saca ${ya.saca ? `del ${larga(ya.saca)}` : 'de hoy'}` : 'Próxima saca: sin apuntar';
+  const dice = diceSaldo;
+  const comparacion = ya ? null : compararPagos(r);
+  const falta = r.incompleta.length > 0 || (!ya && !comparacion);
   resumenDeHoy(d,r);
-  $('cifra').textContent = ya ? 'PAGADA' : falta ? 'Cuenta incompleta' : dice(r.normal);
-  // El texto es el mismo; así «faltan» sale en pequeño y la cifra en grande.
-  const enDos = (id, texto) => { const k = texto.indexOf(' '); $(id).replaceChildren(el('span', '', texto.slice(0, k)), texto.slice(k)); };
-  if (!ya && !falta) enDos('cifra', dice(r.normal));
-  const van = d.saca ? diasEntre(dia(d.ahora), d.saca.pago) : null; $('dias').textContent = van === null || van < 0 ? '' : van === 0 ? 'es hoy' : van === 1 ? 'es mañana' : `quedan ${van} días`;
+  if (!comparacion) $('cifra').textContent = ya ? 'PAGADA' : 'Cuenta incompleta';
+  pintarComparacion(comparacion);
+  const van = d.saca?.pago ? diasEntre(dia(d.ahora), d.saca.pago) : null; $('dias').textContent = van === null ? '' : van < 0 ? `Pagos hasta hoy, ${corta(d.ahora)}` : van === 0 ? 'es hoy' : van === 1 ? 'es mañana' : `quedan ${van} días`;
   const preveVentas = !ya && !falta && r.lineas.some(l => l.grupo==='espera' && (l.normal>0 || l.poco>0));
   if (preveVentas) {
     const escenario = el('span','','Si se vende lo previsto');
     escenario.style.display='block';
     $('dias').append(escenario);
   }
-  const hay = r.lineas.filter((l) => l.grupo === 'hay'), tengo = hay.length && hay.every((l) => l.normal != null || l.sinCifra);
-  $('cifra2').textContent = ya ? tengo ? `Hay ${euros(r.total('hay', 'normal'))} para la siguiente. El corte cero, hecho` : 'Y el corte cero, hecho. Lo que entre desde ahora es para la siguiente' : falta ? `No se sabe: ${loQueFalta(r.incompleta)}` : r.poco === r.normal ? (preveVentas ? 'La previsión es la misma si se vende poco' : 'No queda ninguna venta por esperar') : `${dice(r.poco)} si se vende poco`;
+  const hay = r.lineas.filter((l) => l.grupo === 'hay'), tengo = !r.dudaMinuto && hay.length && hay.every((l) => l.normal != null || l.sinCifra);
+  $('cifra2').textContent = ya ? tengo ? `Hay ${euros(r.total('hay', 'normal'))} para la siguiente. El corte cero, hecho` : 'Y el corte cero, hecho. Lo que entre desde ahora es para la siguiente' : falta ? `No se sabe: ${loQueFalta(r.incompleta) || 'Revisa los importes de la cuenta'}` : r.poco === r.normal ? (preveVentas ? 'La previsión es la misma si se vende poco' : 'No queda ninguna venta por esperar') : `${dice(r.poco)} si se vende poco`;
   if (!ya && !falta && r.poco !== r.normal) enDos('cifra2', `${dice(r.poco)} si se vende poco`);
   const sin = [dice(r.normalSin).toLowerCase()];
   if (r.poco !== r.normal) sin.push(r.normalSin >= 0 && r.pocoSin >= 0 ? euros(r.pocoSin) : dice(r.pocoSin).toLowerCase());
@@ -366,10 +391,18 @@ async function pintar(estado) {
   caja.replaceChildren();
   for (const [g, nombre] of GRUPOS) {
     const ls = r.lineas.filter((l) => l.grupo === g);
-    if (!ls.length) continue;
+    if (!ls.length && !(g === 'antes' && comparacion)) continue;
     const h = el('h2', 'linea'); h.append(el('span', '', nombre));
+    if (g === 'antes') { h.id = 'grupoPrevistos'; h.tabIndex = -1; }
+    // El desglose de «Hay» tampoco debe mostrar un saldo aún sin comprobar.
+    if (g === 'hay' && r.dudaMinuto) {
+      h.append(el('span', '', 'Por comprobar'));
+      caja.append(h, el('p', 'nota', r.dudaMinuto));
+      continue;
+    }
     if (g !== 'aparte') h.append(el('span', '', ls.some((l) => l.normal == null) ? 'incompleto' : dos({ normal: r.total(g, 'normal'), poco: r.total(g, 'poco') })));
     caja.append(h, ...ls.map((l) => fila(l, abiertas.has(l.texto))));
+    if (!ls.length) caja.append(el('p', 'nota', 'No hay otros pagos previstos hasta la saca.'));
   }
   const preve = (m, f) => (deVerdad() ? previsto(sabido(), m, f) : null);
   pintarMargen({ d, r, apuntes: apuntes(), preve }, () => ir('ensayo')); pintarPlan({ d, r, apuntes: apuntes(), preve });
@@ -608,6 +641,7 @@ function bloquear(guardar = true) {
   soltar = null; puerta.cerrar(); olvidarConexion(); $('conectarAbrir').hidden = true; olvidarAparatos(); olvidarRespaldo(); olvidarTickets(); olvidarCarpeta(); aviso('recuperado', '', true); $('formCambiada').hidden = true; $('formCambiada').reset(); aviso('avisoCambiada'); familia = null; cambios = []; viejas = [];
   cierre = null; maestra = null; mia = null; otras = new Map(); olvidarMano(); olvidarMirar(); pintarMargen(null); pintarPlan(null); pintarHoy(null); olvidarAgenda(); olvidarDonde(); olvidarMotor(); olvidarUltimo(); olvidarDesde(); olvidarDeja(); olvidarMaquinas(); olvidarGastos(); olvidarLibro(); pintarGemelos(null); pintarVersion(null); olvidarQuien(); contar.vaciar(); $('cajaMotivo').replaceChildren(); $('cajaMotivo').hidden = true;
   for (const i of ['saldoHoy', 'lineas', 'segun', 'leidos', 'faltanCuenta', 'faltanResto', 'faltanTitulo']) $(i).replaceChildren();
+  pintarComparacion(null);
   for (const d of document.querySelectorAll('#principal details')) d.open = false;
   $('vistos').hidden = true;
   for (const i of ['titulo', 'dias', 'cifra', 'cifra2', 'sin', 'fecha', 'avisos', 'avisosExcel', 'avisoActualizar', 'turno', 'cuantos', 'estado', 'avisoApunte', 'avisoEntrada']) aviso(i);
@@ -629,18 +663,103 @@ async function yaEmpezada() {
   aparato = a; llave = l; soltar?.(); soltar = null; ver('bloqueo'); return true;
 }
 
+// No se reutiliza el alta del ejemplo. Incluso con todos los campos completos,
+// Intro no confirma. Hace falta pulsar el botón del diálogo abierto.
+const dialogoCero = $('dialogoCero');
+let creandoCero = false;
+function disponibleCero() {
+  return admiteCero() && !aparato && !llave && !maestra && !$('inicio').hidden &&
+    !$('sinAcceso').hidden && $('sinAcceso').open &&
+    !$('formRecuperar').querySelector('button[type=submit]').disabled &&
+    !$('formUnir').querySelector('button[type=submit]').disabled;
+}
+function faltaCero() {
+  const clave = $('claveCero').value;
+  if ($('fraseCero').value.trim().toUpperCase() !== 'EMPEZAR DE CERO') return 'Escribe la frase completa para confirmar.';
+  if (clave.trim().length < 12) return 'Elige una contraseña de al menos 12 caracteres.';
+  if (clave !== $('repiteCero').value) return 'Las dos contraseñas no coinciden.';
+  return '';
+}
+function limpiarCero() {
+  $('formCero').reset(); aviso('avisoCero'); $('crearCero').disabled = true; $('abandonarIda').hidden = true;
+}
+$('verCero').addEventListener('click', () => {
+  if (!disponibleCero() || dialogoCero.open || creandoCero) return;
+  limpiarCero(); dialogoCero.showModal();
+});
+$('formCero').addEventListener('submit', (ev) => ev.preventDefault());
+$('formCero').addEventListener('input', () => {
+  const falta = faltaCero();
+  $('crearCero').disabled = creandoCero || !!falta;
+  aviso('avisoCero', $('repiteCero').value ? falta : '');
+});
+$('cancelarCero').addEventListener('click', () => { if (!creandoCero) dialogoCero.close(); });
+dialogoCero.addEventListener('cancel', (ev) => { if (creandoCero) ev.preventDefault(); });
+dialogoCero.addEventListener('close', () => {
+  limpiarCero(); $('sinAcceso').open = false;
+  if (!$('inicio').hidden) $('sinAcceso').querySelector('summary').focus();
+});
+$('crearCero').addEventListener('click', async () => {
+  if (creandoCero || !dialogoCero.open || !disponibleCero() || faltaCero()) return;
+  creandoCero = true;
+  const controles = [...$('formCero').querySelectorAll('button, input')];
+  for (const control of controles) control.disabled = true;
+  aviso('avisoCero', 'Preparando el perfil vacío…', true);
+  let reservado = false, creado = false;
+  try {
+    const n = await crearLlave($('claveCero').value), yo = nuevoId(), ahora = new Date().toISOString();
+    const contenido = { vez: 1, programa: PROGRAMA, guardado: ahora, quien: '', nombre: tipoAparato(),
+      datos: { ...EMPEZAR, empezado: ahora }, apuntes: [], lecturas: [], manuales: [] };
+    const caja = await cerrarCaja(n.maestra, n.llave, yo, contenido);
+    if (!await cerrojo()) return aviso('avisoCero', DOS);
+    reservado = true;
+    if (!dialogoCero.open || !disponibleCero()) return aviso('avisoCero', 'La entrada ha cambiado. Vuelve a abrir la aplicación.');
+    creado = await almacen.iniciarVacio(caja, n.llave);
+    if (!creado) {
+      const medias = await puerta.aMedias();
+      $('abandonarIda').hidden = medias !== 'vencida';
+      return aviso('avisoCero', medias === 'vencida' ? 'Hay una conexión con Google que se quedó a medias y ya no se puede terminar. No se ha creado el perfil. Si no la quieres, abandónala y vuelve a pulsar «Crear».'
+        : medias ? 'Hay una conexión con Google empezada hace menos de una hora. Termínala o vuelve a probar cuando pase esa hora. No se ha creado el perfil.'
+          : 'Ya hay datos o una conexión en este aparato. No se ha creado el perfil. Vuelve a abrir la aplicación.');
+    }
+    aparato = yo; llave = n.llave; maestra = n.maestra;
+    dialogoCero.close(); limpiarCero();
+    navigator.storage?.persist?.();
+    await entrar('Perfil vacío. Elige la carpeta para leer tus archivos.');
+  } catch (e) {
+    console.error(e);
+    if (!creado) aviso('avisoCero', 'No se ha podido crear el perfil. No se han cambiado los datos.');
+    else { bloquear(false); aviso('avisoAbrir', 'El perfil ya se ha guardado. Ábrelo con la contraseña nueva.'); }
+  } finally {
+    if (reservado && !creado) { soltar?.(); soltar = null; }
+    creandoCero = false;
+    for (const control of controles) control.disabled = false;
+    $('crearCero').disabled = !!faltaCero();
+  }
+});
+
+$('abandonarIda').addEventListener('click', async () => {
+  if (creandoCero || !dialogoCero.open || !disponibleCero()) return;
+  let ido = false; try { ido = await puerta.abandonarIda(); } catch (e) { console.error(e); }
+  $('abandonarIda').hidden = true;
+  aviso('avisoCero', ido ? 'Conexión abandonada. Ya puedes crear el perfil.' : 'La entrada ha cambiado. Vuelve a abrir la aplicación.', ido);
+});
+
 $('formNueva').addEventListener('submit', (ev) => {
   ev.preventDefault();
+  if (!admiteEjemplo() || $('formNueva').hidden || $('inicio').hidden) return;
   ocupado(ev.target, async () => {
     const c = $('claveNueva').value;
     if (c.length < 12) return aviso('avisoNueva', 'Usa al menos 12 letras. Sirven cuatro palabras seguidas');
     if (c !== $('claveOtra').value) return aviso('avisoNueva', 'Las dos no son iguales');
+    const inventados = await (await fetch('./datos_inventados.json')).json();
+    const datos = inventados[Number(new URLSearchParams(location.search).get('ejemplo')) - 1];
+    if (!datos) return aviso('avisoNueva', 'Ese ejemplo no existe');
     if (!await cerrojo()) return aviso('avisoNueva', DOS);
     if (await yaEmpezada()) return;
     ({ llave, maestra } = await crearLlave(c));
     aparato = nuevoId();
-    const inventados = await (await fetch('./datos_inventados.json')).json();
-    mia = { vez: 0, quien: '', nombre: tipoAparato(), apuntes: [], lecturas: [], datos: inventados[Number(new URLSearchParams(location.search).get('ejemplo') || 1) - 1] };
+    mia = { vez: 0, quien: '', nombre: tipoAparato(), apuntes: [], lecturas: [], datos };
     await almacen.guardarAjuste('aparato', aparato); await almacen.guardarAjuste('llave', llave);
     await guardarMia(); ev.target.reset(); aviso('avisoNueva');
     navigator.storage?.persist?.();
@@ -657,6 +776,7 @@ async function yaUsado(n, cajas) {
 }
 $('formUnir').addEventListener('submit', (ev) => {
   ev.preventDefault();
+  if (dialogoCero.open || creandoCero || $('inicio').hidden) return;
   ocupado(ev.target, async () => {
     let cajas;
     try {
@@ -685,6 +805,7 @@ $('formUnir').addEventListener('submit', (ev) => {
 // Un aparato vacío se llena con una copia. Entra como aparato nuevo: lo de los demás llega tal cual, y nada se cuenta dos veces.
 $('formRecuperar').addEventListener('submit', (ev) => {
   ev.preventDefault();
+  if (dialogoCero.open || creandoCero || $('inicio').hidden) return;
   ocupado(ev.target, async () => {
     const di = (t) => aviso('avisoRecuperar', t), f = $('archivoCopia').files[0]; let c, n, d;
     di('');

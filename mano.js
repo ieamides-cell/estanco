@@ -192,7 +192,7 @@ export function movimientosDe(movimientos, origen='apuntado a mano') {
     if (m.que === 'aCasa' || m.que === 'aEstanco') movidos.push({ que: m.que, cuando: m.cuando, importe: m.importe }); // cambia de sitio: no hay ni más ni menos
     if (m.que === 'recojo') recogidasMano.push({ maquina: m.maquina, cuando: m.cuando, importe: m.importe, aMano: true, junta: m.junta || undefined, queda: m.queda === 'si', sitio: m.sitio || undefined });
     if (m.que === 'entra') pon(m.en, m.texto, m.importe);
-    if (m.que === 'alBanco') { pon('caja', 'Efectivo llevado al banco', -m.importe); pon('banco', 'Efectivo ingresado en el banco', m.importe, { deCaja: true }); }
+    if (m.que === 'alBanco') { const mas = m.justificante ? { justificante:m.justificante } : {}; pon('caja', 'Efectivo llevado al banco', -m.importe, { alBanco:true, ...mas }); pon('banco', 'Efectivo ingresado en el banco', m.importe, { deCaja: true, ...mas }); }
     if (m.que === 'delBanco') { pon('banco', 'Sacado del banco', -m.importe); pon('caja', 'Efectivo sacado del banco', m.importe); }
   }
   return { entradas, movidos, recogidasMano };

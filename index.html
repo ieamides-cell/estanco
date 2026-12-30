@@ -22,7 +22,7 @@
     <h2>Ya la uso en otro aparato</h2>
     <p id="diceUnir" class="nota"></p>
     <div id="unirClave">
-      <label for="claveUnir">Contraseña</label>
+      <label for="claveUnir">Contraseña de la aplicación</label>
       <input id="claveUnir" type="password" autocomplete="current-password" required>
       <button type="submit">Entrar</button>
     </div>
@@ -30,13 +30,13 @@
     <button id="dejarPase" type="button" class="suave" hidden>No quiero conectarlo</button>
     <p id="avisoUnir" class="aviso" role="status"></p>
   </form>
-  <form id="formNueva" data-aviso="avisoNueva">
-    <h2>Es la primera vez</h2>
+  <form id="formNueva" data-aviso="avisoNueva" hidden inert>
+    <h2>Ensayo local con datos inventados</h2>
     <label for="claveNueva">Inventa una contraseña</label>
     <input id="claveNueva" type="password" autocomplete="new-password" required>
     <label for="claveOtra">Repítela</label>
     <input id="claveOtra" type="password" autocomplete="new-password" required>
-    <button type="submit" class="suave">Empezar</button>
+    <button type="submit" class="suave">Empezar el ensayo</button>
     <p id="avisoNueva" class="aviso" role="status"></p>
     <p class="nota">Apúntala en papel. Si se pierde, nadie puede abrir los datos.</p>
   </form>
@@ -49,6 +49,28 @@
     <button type="submit" class="suave">Recuperar los datos</button>
     <p id="avisoRecuperar" class="aviso" role="status"></p>
   </form>
+  <details id="sinAcceso" hidden>
+    <summary>¿Has perdido todos los aparatos y la copia?</summary>
+    <p>Si aún puedes abrir la aplicación en otro aparato, usa su código. Si tienes una copia válida, recupérala arriba.</p>
+    <p>Solo si has perdido ambas opciones puedes crear un perfil vacío en este aparato.</p>
+    <button id="verCero" type="button" class="suave">Ver cómo empezar de cero</button>
+  </details>
+  <dialog id="dialogoCero" aria-labelledby="tituloCero" aria-describedby="efectoCero">
+    <form id="formCero" autocomplete="off">
+      <h2 id="tituloCero">Empezar de cero</h2>
+      <p id="efectoCero"><strong>Este perfil estará vacío.</strong> Tendrás que volver a elegir la carpeta. Solo podrás leer lo que haya en sus archivos. Los apuntes manuales anteriores no aparecerán aquí.</p>
+      <button id="cancelarCero" type="button" class="suave" autofocus>Volver sin crear nada</button>
+      <label for="fraseCero">Para continuar escribe <strong>EMPEZAR DE CERO</strong></label>
+      <input id="fraseCero" autocomplete="off" spellcheck="false" required>
+      <label for="claveCero">Nueva contraseña de la aplicación (mínimo 12 caracteres)</label>
+      <input id="claveCero" type="password" minlength="12" autocomplete="new-password" required>
+      <label for="repiteCero">Repite la contraseña nueva</label>
+      <input id="repiteCero" type="password" minlength="12" autocomplete="new-password" required>
+      <p id="avisoCero" class="aviso" role="status"></p>
+      <button id="abandonarIda" type="button" class="suave" hidden>Abandonar esa conexión a medias</button>
+      <button id="crearCero" type="button" disabled>Crear perfil vacío en este aparato</button>
+    </form>
+  </dialog>
 </main>
 
 <main id="bloqueo" hidden>
@@ -68,8 +90,21 @@
   <section class="grande" data-p="inicio">
     <div class="mandos"><p id="cuando"><span id="titulo"></span><span id="dias"></span></p><button id="tapar" type="button"></button></div>
     <p id="estadoLectura" role="status" class="aviso"></p>
-    <p id="cifra"></p>
-    <p id="cifra2"></p>
+    <div id="comparacionSaca">
+      <div id="escenarioSin" hidden>
+        <p class="rotuloSaca">Sin pagar nada más</p>
+        <p id="sinOtros"></p>
+      </div>
+      <div id="escenarioCon">
+        <p class="rotuloSaca" id="rotuloCon" hidden>Pagando lo previsto</p>
+        <p id="cifra"></p>
+        <p id="cifra2"></p>
+      </div>
+    </div>
+    <button id="verPrevistos" type="button" aria-controls="lineas" hidden>
+      <span>Ver pagos previstos</span><strong id="totalPrevistos"></strong>
+      <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><path d="m9 5 7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
     <div id="saldoHoy" hidden></div>
     <button id="actualizar" type="button" hidden>Actualizar</button>
     <p id="avisoActualizar" class="aviso bien" role="status"></p>

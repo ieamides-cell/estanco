@@ -50,6 +50,47 @@ export const descartarBorrador = (k, original, familia) => con('ajustes','readwr
   if (!['medias','mediaCaja'].includes(k) || !original) throw new Error('Borrador desconocido');
   cotejar(a, { originales:{[k]:original}, familia }, () => a.put(null,k));
 });
+// Último recurso. Comprobar y crear en la misma transacción, incluso sin Web Locks.
+// Nunca sustituir cajas, una conexión o restos de una apertura a medias.
+export async function iniciarVacio(caja, llave) {
+  let creado = false;
+  await con(['cajas', 'ajustes'], 'readwrite', (c, a) => {
+    const n = c.count();
+    n.onsuccess = () => {
+      if (n.result) return;
+      const ajustes = a.openCursor();
+      ajustes.onsuccess = () => {
+        const fila = ajustes.result;
+        if (fila) {
+          if (String(fila.key).startsWith('gusto|') ||
+              (['pase', 'ida', 'google'].includes(fila.key) && fila.value === null)) fila.continue();
+          return;
+        }
+        c.add(caja, caja.aparato);
+        a.add(llave, 'llave');
+        a.add(caja.aparato, 'aparato');
+        creado = true;
+      };
+    };
+  });
+  return creado;
+}
+
+// Olvidar un intento de conexión que ya no se puede terminar. Solo en un aparato sin cajas, solo ese dato
+// y solo si `vale` lo confirma al leerlo: otra ventana puede haber empezado uno nuevo.
+export async function quitarIda(vale) {
+  let quitada = false;
+  await con(['cajas', 'ajustes'], 'readwrite', (c, a) => {
+    const n = c.count();
+    n.onsuccess = () => {
+      if (n.result) return;
+      const p = a.get('ida');
+      p.onsuccess = () => { if (p.result && vale(p.result)) { a.put(null, 'ida'); quitada = true; } };
+    };
+  });
+  return quitada;
+}
+
 // Cajas, llave y borradores locales cambian en la misma transacción.
 export const mudar = (cajas, llave, aparato, borradores = {}, condiciones) => con(['cajas', 'ajustes'], 'readwrite', (c, a) => {
   cotejar(a, condiciones, () => {

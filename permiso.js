@@ -30,9 +30,11 @@ async function pide(cuerpo) {
 }
 const corto = (d) => ({ acceso: d.access_token, caduca: Date.now() + (d.expires_in - 60) * 1000 });
 
+// Pasada una hora, la vuelta ya no se admite: ese intento no se puede terminar.
+export const vencida = (apunte) => Date.now() - apunte.cuando > 36e5;
 // `q`: lo que trae la dirección al volver. `apunte`: lo que se guardó al ir. Devuelve lo que hace falta para `canjear`.
 export function revisar({ apunte, q }) {
-  if (!apunte || q.get('state') !== apunte.estado || Date.now() - apunte.cuando > 36e5) falla(MEDIAS);
+  if (!apunte || q.get('state') !== apunte.estado || vencida(apunte)) falla(MEDIAS);
   if (q.has('error')) falla(q.get('error') === 'access_denied' ? 'No se ha dado el permiso en Google' : `Google no ha dejado conectar. Apunta esto: ${q.get('error')}`);
   return { codigo: q.get('code'), prueba: apunte.prueba };
 }

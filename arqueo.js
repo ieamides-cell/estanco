@@ -12,6 +12,8 @@ export const LLEVA = { aCasa: ['Traído del estanco', 'Llevado a casa'], aEstanc
 // `hasta`: solo lo ocurrido hasta ese momento. `lleva`: qué cajas cuentan.
 export function porSitios(d, r, { hasta = '9', lleva = () => true } = {}) {
   const rec = d.recuento; if (!rec || rec.importe == null) return null;
+  const motivo = r.dudaMinuto || r.incompleta?.find(t=>t.startsWith('Confirmar la tarde del')) || d.dudas?.find(t=>t.startsWith('Recuento en horario de caja')) || (rec.abierta && 'Repetir el recuento al cerrar');
+  if (motivo) return {total:null, sitios:[{id:'junto',texto:'Saldo por comprobar',importe:null,de:[{texto:motivo,importe:null}]}]};
   const S = rec.porSitio ?? (rec.sitios ? { casa: { importe: rec.sitios.casa, cuando: rec.cuando }, estanco: { importe: rec.importe - rec.sitios.casa, cuando: rec.cuando } } : null);
   const sitios = new Map(), pon = (id, texto, que, importe) => { if (!sitios.has(id)) sitios.set(id, { id, texto, de: [] }); sitios.get(id).de.push({ texto: que, importe }); };
   if (S) for (const k of ['casa', 'estanco']) pon(k, EN[k], `${rec.excel ? `Según el ${d.conLibro ? 'libro' : 'Excel'}` : 'Contado'} el ${el(S[k].cuando)}`, S[k].importe);
@@ -25,7 +27,7 @@ export function porSitios(d, r, { hasta = '9', lleva = () => true } = {}) {
   }
   const bancos = r.lineas.filter((l) => l.grupo === 'hay' && l.banco), deBanco = (l) => (l.banco ? [`banco ${l.texto}`, l.texto] : bancos.length === 1 ? [`banco ${bancos[0].texto}`, bancos[0].texto] : ['bancos', 'En los bancos, sin decir en cuál']);
   for (const l of r.lineas.filter((x) => x.grupo === 'hay')) {
-    if (l.sitio === 'recuento' || (l.caja && !lleva(l.caja))) continue;
+    if (l.cuando > hasta || l.sitio === 'recuento' || (l.caja && !lleva(l.caja))) continue;
     if (l.sitio === 'queda') { if (l.normal !== 0) pon(...tienda, 'Menos el cambio que no se toca', l.normal); } else if (l.sitio === 'maquina') for (const p of l.partes) pon(`maquina ${p.maquina}`, p.junto ? p.maquina : `Dentro de ${p.maquina}`, p.estado, p.normal);
     else if (l.sitio === 'banco') pon(...deBanco(l), l.banco ? l.estado : l.texto, l.normal);
     else pon(...(l.sitio === 'estanco' || l.sitio === 'casa' ? (l.sitio === 'casa' ? casa : tienda) : suelto), l.texto, l.normal);
@@ -38,6 +40,7 @@ export function porSitios(d, r, { hasta = '9', lleva = () => true } = {}) {
 // «Se supone que tienes que tener tanto»: lo que tiene que haber en cada sitio al contar, y si no se puede saber, por qué.
 // `x`: cuándo se cuenta y qué cajas, qué ventas del turno abierto y qué recogidas están dentro.
 export function esperado(d, r, x) {
+  if (d.dudas?.length) return [{id:'junto',texto:'Saldo por comprobar',debia:null,porque:d.dudas[0]}];
   const R = d.recuento, corte = R?.hasta ?? R?.cuando; if (!R || R.importe == null || !x.cuando || x.cuando <= corte) return [];
   const T = d.ajustes.turnos, f = dia(x.cuando), orden = (t) => T.findIndex((y) => y.nombre === t), T0 = d.saca?.pago; let porque = '';
   const no = (t) => { porque ||= t; };
