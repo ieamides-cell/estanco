@@ -36,10 +36,18 @@ const columna = (ref) => [...ref.match(/^[A-Z]+/)[0]].reduce((n, l) => n * 26 + 
 export const plano = (t) => String(t ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
 
 // `cual`: el número de la hoja o su nombre. null si no está.
-export async function excel(bytes, cual = 0) {
+export async function excel(bytes, cual = 0, soloProveedor=false) {
   const { piezas, sacar } = indiceZip(bytes);
   const xml = async (n) => new DOMParser().parseFromString(await sacar(piezas.get(n)), 'application/xml');
   const todos = (x, n) => [...x.getElementsByTagNameNS('*', n)], junto = (x) => todos(x, 't').map((t) => t.textContent).join('');
+  if(soloProveedor){
+    const hojas=[...piezas.keys()].filter(n=>/^xl\/worksheets\/sheet\d+\.xml$/i.test(n));
+    if(hojas.length!==1)return null;
+    if(piezas.has('xl/workbook.xml')){
+      const nombres=todos(await xml('xl/workbook.xml'),'sheet').map(h=>plano(h.getAttribute('name')));
+      if(nombres.length!==1||nombres.some(n=>/^(aplicacion|tesoreria|gestion|motor|casa|fiscal)(\b|_)/.test(n)))return null;
+    }
+  }
   // El número del archivo no dice qué hoja es: el nombre está en el índice del libro.
   const porNombre = async () => {
     const id = [...(todos(await xml('xl/workbook.xml'), 'sheet').find((h) => plano(h.getAttribute('name')) === plano(cual))?.attributes ?? [])].find((a) => a.localName === 'id')?.value;
@@ -55,7 +63,9 @@ export async function excel(bytes, cual = 0) {
       const v = todos(c, 'v')[0]?.textContent ?? '', t = c.getAttribute('t');
       fila[columna(c.getAttribute('r'))] = t === 's' ? comunes[+v] : t === 'inlineStr' ? junto(c) : v;
     }
-    return Array.from(fila, (x) => (x ?? '').trim());
+    const contenido=Array.from(fila, (x) => (x ?? '').trim());
+    Object.defineProperty(contenido,'numero',{value:Number(f.getAttribute('r'))||null});
+    return contenido;
   });
   const creado = piezas.has('docProps/core.xml') ? todos(await xml('docProps/core.xml'), 'created')[0]?.textContent : null;
   return { filas, creado: creado ? new Date(creado) : null };
@@ -68,6 +78,20 @@ const limpio = (s) => s.replace(/\\(\d{3}|[\s\S])/g, (_, c) => (c.length === 3 ?
 
 const deHex = (h, tabla) => { const s = h.replace(/\s/g, ''); return tabla ? (s.match(/.{4}/g) ?? []).map((k) => tabla.get(parseInt(k, 16)) ?? '').join('') : texto1252(Uint8Array.from(s.match(/../g) ?? [], (k) => parseInt(k, 16))); };
 
+// Algunas cartas bancarias usan los caracteres de Identity-H en cadenas literales
+// en vez de escribirlos en hexadecimal. No reinterpretar texto ordinario.
+const bytesTexto=new Map(Array.from({length:256},(_,i)=>[texto1252(Uint8Array.of(i)),i]));
+function literalPdf(s,tabla){
+  const t=tabla && s[0]==='\0' ? s.replace(/\\(\d{1,3}|\r\n|[\s\S])/g,(_,c)=>/^\d/.test(c)?texto1252(Uint8Array.of(parseInt(c,8))):({n:'\n',r:'\r',t:'\t',b:'\b',f:'\f','\r':'','\n':'','\r\n':''})[c]??c) : limpio(s);
+  if(!tabla || t[0]!=='\0' || t.length%2)return t;
+  const pares=[];
+  for(let i=0;i<t.length;i+=2){
+    const a=bytesTexto.get(t[i]),b=bytesTexto.get(t[i+1]);
+    if(a==null || b==null || !tabla.has(a*256+b))return t;
+    pares.push(tabla.get(a*256+b));
+  }
+  return pares.join('');
+}
 function lineas(pagina, letras) {
   const filas = new Map(); let x = 0, y = 0, tabla;
   for (const m of pagina.matchAll(TROZO)) {
@@ -75,7 +99,7 @@ function lineas(pagina, letras) {
     if (m[1] != null) { x += +m[1]; y += +m[2]; continue; }
     if (m[3] != null) { x = +m[3]; y = +m[4]; continue; }
     if (m[8] != null) { tabla = letras?.get(m[8]); continue; }
-    const t = (m[7] != null ? deHex(m[7], tabla) : m[5] != null ? limpio(m[5]) : [...m[6].matchAll(PEDAZO)].map((k) => (k[2] != null ? deHex(k[2], tabla) : limpio(k[1]))).join('')).trim(), fila = Math.round(y);
+    const t = (m[7] != null ? deHex(m[7], tabla) : m[5] != null ? literalPdf(m[5],tabla) : [...m[6].matchAll(PEDAZO)].map((k) => (k[2] != null ? deHex(k[2], tabla) : literalPdf(k[1],tabla))).join('')).trim(), fila = Math.round(y);
     if (!filas.has(fila)) filas.set(fila, []);
     if (t) filas.get(fila).push([x, t]);
   }

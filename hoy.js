@@ -15,7 +15,9 @@ export function tareas({ d, r, apuntes = [], falta = null, v, cal }) {
   const pon = (texto, hecho, nota = '', ir = '') => xs.push({ texto, hecho, nota, ir });
   if (falta) {
     const n = falta.cuenta.length, m = falta.resto.length;
-    pon(falta.recoge ? 'Recoger los archivos de la mañana' : 'Meter los archivos de la mañana', !n, n ? n === 1 ? 'Falta 1' : `Faltan ${n}` : m ? `Están los que cuentan. ${m === 1 ? 'Falta 1' : `Faltan ${m}`} para lo demás` : 'Están todos', 'archivos');
+    const revisar = k => k === 1 ? '1 comprobación pendiente' : k + ' comprobaciones pendientes';
+    pon(falta.recoge ? 'Recoger los archivos de la mañana' : 'Meter los archivos de la mañana', !n,
+      n ? revisar(n) : m ? 'Están los que cuentan. ' + revisar(m) : 'Están todos', 'archivos');
   }
   // Las cajas que ya se han cerrado: las del último día abierto y las de hoy. Lo que va dentro del recuento no se vuelve a pedir.
   const R = d.recuento, u = R?.ultima, diaR = dia(R?.tienda ?? R?.cuando ?? hoy), orden = (f, t) => `${f}|${T.findIndex((x) => x.nombre === t)}`, hechas = juntar(apuntes);
@@ -54,8 +56,7 @@ export function tareas({ d, r, apuntes = [], falta = null, v, cal }) {
   if (d.revisarCorte) pon('Revisar las horas del pago y del corte cero', false, d.revisarCorte, 'corte');
   else if (sinCorte) pon(`Hacer el corte cero de la saca pagada el ${corta(d.pagada)}`, false, 'Contar lo que ha quedado', 'corte');
   else if (d.saca && d.saca.pago <= hoy) {
-    // El arqueo de antes de pagar es el que dice cuánto hay que pedir.
-    pon('Contar el dinero antes de pagar', Boolean(d.recuento && !d.recuento.pagada && dia(d.recuento.cuando) === hoy), 'Te digo cuánto falta y con qué billetes pagar', 'arqueo');
+    // El saldo teórico se actualiza desde el corte cero. El arqueo voluntario sigue en Dinero.
     pon('Pagar la saca y hacer el corte cero', false, d.saca.pago < hoy ? `Era para el ${larga(d.saca.pago)}` : 'Es hoy', 'corte');
   }
   else if (d.pagada && dia(d.pagada) === hoy) pon('Pagar la saca y hacer el corte cero', true, `Pagada a las ${d.pagada.slice(11)}`);

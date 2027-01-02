@@ -19,11 +19,16 @@ const cercana = (lecturas, tipo, vale, cuando) => lecturas.filter((l) => l.tipo 
 const TRES_NOCHES = 64 * 3600e3;
 const deAntes = (lecturas, pagada) => lecturas.filter((l) => l.tipo === 'listado' && l.datos.valor != null && l.cuando < pagada.slice(0, 10) && Date.parse(pagada) - Date.parse(l.cuando) <= TRES_NOCHES).sort((a, b) => b.cuando.localeCompare(a.cuando))[0];
 
+// Las dos vistas del corte consultan exactamente las mismas fotos.
+export function fotosDeCorte(lecturas,pagada){
+  return {lt:deAntes(lecturas,pagada),lm:cercana(lecturas,'valor',x=>x.dentro?.length,pagada)};
+}
+
 // Lo que se enseña de un corte, repartido como en Tesorería: fuera del cambio, cambio y, aparte, el tabaco.
 // Un dato que falta no es un cero: sin él no hay total.
 export function verCorte(c, lecturas) {
   const sitio = (k) => ({ texto: QUEDA[k], importe: c.sitios?.[k] ?? null, estado: 'contado' });
-  const lt = deAntes(lecturas, c.pagada), lm = cercana(lecturas, 'valor', (x) => x.dentro?.length, c.pagada), dentro = lm?.datos.dentro ?? [], con = (k) => (dentro.some((m) => m[k] !== 0) ? dentro.filter((m) => m[k] !== 0) : dentro);
+  const {lt,lm}=fotosDeCorte(lecturas,c.pagada), dentro = lm?.datos.dentro ?? [], con = (k) => (dentro.some((m) => m[k] !== 0) ? dentro.filter((m) => m[k] !== 0) : dentro);
   const deMaquinas = (k, texto, estado) => (dentro.length ? con(k).map((m) => ({ texto: texto(m.maquina), importe: m[k], estado: `${estado} del ${el(lm.cuando)}` })) : [{ texto: texto('las máquinas'), importe: null, estado: 'falta el informe de valor de las máquinas de ese día' }]);
   const libre = [sitio('casa'), sitio('estanco'), ...(c.huchas ?? []).map((h) => ({ texto: h.junto ? h.maquina : `Sin recoger en ${h.maquina}`, importe: h.importe, estado: 'en la hucha' })), ...(c.bancos ?? []).map((b) => ({ texto: b.texto, importe: b.importe, estado: 'en el banco' }))];
   const cambio = [sitio('queda'), sitio('usa'), ...deMaquinas('tubos', (m) => `En los tubos de ${m}`, 'informe de valor')];
@@ -32,7 +37,9 @@ export function verCorte(c, lecturas) {
   // El tabaco de una máquina parada se enseña y no se suma, hasta que se sepa si sigue allí (S30).
   const quieta = (x, m) => (dentro.length && parada(m) ? { ...x, fuera: true, estado: `${x.estado}. Máquina parada: no se suma` } : x);
   const tabaco = [{ texto: 'En la tienda', importe: lt?.datos.valor ?? null, estado: lt ? `listado del ${el(lt.cuando)}${DE[lt.datos.de]}${debe(lt.datos.deben, lt.datos.de)}` : 'falta el listado de productos de la noche de antes, con el precio. El de esa mañana no vale: ya trae la saca sumada' }, ...deMaquinas('stock', (m) => `En ${m}`, 'informe de valor').map((x, i) => quieta(x, con('stock')[i]))];
-  return { libre, cambio, tabaco, totalLibre: suma(libre), totalCambio: suma(cambio), total: suma([...libre, ...cambio]), totalTabaco: suma(tabaco), faltan: [...libre, ...cambio].filter((x) => x.importe == null).map((x) => x.texto) };
+  const sinComprobar=lm?.datos.stockComprobado===false || dentro.some(m=>m.tubos==null) ||
+    (lt?.datos.tienda && lt.datos.de==='tabaco' && lt.datos.tienda.tabaco==null);
+  return { libre, cambio, tabaco, totalLibre: suma(libre), totalCambio: suma(cambio), total: suma([...libre, ...cambio]), totalTabaco: sinComprobar ? null : suma(tabaco), faltan: [...libre, ...cambio].filter((x) => x.importe == null).map((x) => x.texto) };
 }
 
 // Contado mucho después de pagar: la cuenta de la siguiente sale igual, pero en lo que ha quedado ya hay ventas nuevas. Se dice.

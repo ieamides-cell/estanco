@@ -1,5 +1,6 @@
 // Formularios para poner a mano lo que no viene en ningún archivo. Solo pantalla: guardar y calcular lo hacen otros.
 import { traer } from './pantallas.js';
+import { conVer } from './verclave.js';
 import { apuntarMedias, dejarMedias, olvidarMedias, pintarMedias, tocaPoner, loQueToca } from './medias.js';
 import { aCentimos, euros, corta, larga, dia, sumarDias, diasEntre } from './dinero.js';
 import { pagoCambiado, dato, lista, previsto, festivo, abiertoAntes, claveConcepto, pagadas, DEL_EXCEL, nombreRecibo } from './mano.js';
@@ -73,7 +74,7 @@ export function campo(c) {
   i.deInicio = c.tipo === 'si' ? String(i.checked) : i.value; // para saber si se ha cambiado algo sin guardar
   if (c.sombra) i.placeholder = c.sombra;
   if (c.titulo) caja.append(el('h3', '', c.titulo));
-  if (c.tipo === 'si') caja.append(i, l); else caja.append(l, i);
+  if (c.tipo === 'si') caja.append(i, l); else caja.append(l, i); if (c.tipo === 'clave') caja.append(conVer(i));
   const cuenta = c.contar && contador(i, c.cuenta); if (cuenta) caja.append(cuenta);
   if (c.nota) caja.append(el('p', 'nota', c.nota));
   // Una cifra que dice un archivo no se pone sola: hay que tocarla.
@@ -469,7 +470,7 @@ const delMotor = (q) => new Map([...previstoDe(ctx.lecturas, q), ...[...ctx.v.ke
 function media(cont) {
   const t = tabla(ctx.lecturas, ctx.d.ajustes, ctx.hoy, (q, f) => Boolean(dato(ctx.v, claveAparte(q, f)) || dato(ctx.v, `fiesta|${f}`)), delMotor), desde = sumarDias(ctx.hoy, -7 * SEMANAS);
   cont.append(el('p', 'nota', 'La venta normal es la media de los cuatro últimos días iguales. La floja, el peor de los cuatro. No cuentan los festivos.'));
-  cont.append(el('p', 'nota duda', `Es una media, no el motor. Para poder usarla hay que compararla antes ${MINIMO} días con la previsión del motor.`));
+  cont.append(el('p','nota duda',`Esta media semanal se puede aplicar después de compararla durante ${MINIMO} jornadas con la previsión guardada. El cálculo de la portada se prueba por separado.`));
   for (const [q, x] of Object.entries(t)) {
     const a = x.acierto, dias = x.orden.map((i) => {
       const m = x.semana[i], ul = el('ul', 'puestos');
@@ -482,8 +483,8 @@ function media(cont) {
     if (fuera.length) cont.append(plegable(`${q}|fuera`, 'Días que has quitado', `${fuera.length}`, fuera.map((f) => { const l = el('div', 'linea'); l.append(el('span', '', larga(f)), boton('Volver a usar', () => guardar([[claveAparte(q, f), null]]))); return l; })));
     if (mal.length) cont.append(plegable(`${q}|mal`, 'Días que no se pueden usar', `${mal.length}`, mal.map(([f, m]) => { const l = el('div', 'linea'); l.append(el('span', '', larga(f)), el('span', 'nota', m)); return l; })));
     const c = x.compara;
-    cont.append(el('p', 'nota', !c.cuantos ? `Comparada con el motor: 0 días de ${MINIMO}. ${ctx.d.conLibro ? 'Se compara sola, con la previsión que trae el libro.' : `Pon la previsión del motor cada día en «Previsión de ${q === 'tienda' ? 'la tienda' : q}», antes de que pase.`}`
-      : `Comparada con el motor ${c.cuantos === 1 ? '1 día' : `${c.cuantos} días`}${c.vale ? '' : ` de ${MINIMO}`}. Se vendieron ${euros(c.real)}: el motor decía ${euros(c.motor)} y la media, ${euros(c.media)}. En un día suelto falla unos ${euros(c.falloMotor)} el motor y ${euros(c.falloMedia)} la media.`));
+    cont.append(el('p','nota',!c.cuantos?`Aún faltan ${MINIMO} jornadas con previsión y cierre para comparar la media semanal.`
+      :`Comparación de ${c.cuantos} ${c.cuantos===1?'día':'días'}${c.vale?'':' de '+MINIMO}. Ventas de ${euros(c.real)}, previsión de ${euros(c.motor)} y media de ${euros(c.media)}. El error diario medio fue de ${euros(c.falloMotor)} en la previsión y ${euros(c.falloMedia)} en la media.`));
     if (q !== 'tienda') cont.append(el('p', 'nota', 'En las máquinas sirve para varios días juntos. Un día suelto falla mucho.'));
     if (c.vale && x.orden.some((i) => x.semana[i].normal != null)) cont.append(boton(q === 'tienda' ? 'Usar esta media para la tienda' : `Usar esta media para ${q}`, () => guardar([[`semana|${q}`, aceptar(x, dato(ctx.v, `semana|${q}`) ?? {})]]), 'suave'));
   }

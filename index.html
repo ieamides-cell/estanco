@@ -6,24 +6,26 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://www.googleapis.com https://oauth2.googleapis.com; frame-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
-<meta name="theme-color" content="#2a1a8a">
+<meta name="theme-color" content="#352057">
 <title>Estanco</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icono-192.png">
 <link rel="apple-touch-icon" href="icono-192.png">
 <link rel="stylesheet" href="estilo.css">
+<link rel="stylesheet" href="plaza.css">
 </head>
 <body>
-<p class="cinta" id="cinta">PRUEBA</p>
+<p class="cinta" id="cinta">ESTANCO</p>
 
 <main id="inicio" hidden>
   <h1>Estanco</h1>
   <form id="formUnir" data-aviso="avisoUnir">
-    <h2>Ya la uso en otro aparato</h2>
+    <h2>Unir este aparato</h2>
     <p id="diceUnir" class="nota"></p>
     <div id="unirClave">
+      <p class="nota" id="ayudaUnir">Pon la contraseña con la que abres la aplicación en tu otro aparato. No es la de Google.</p>
       <label for="claveUnir">Contraseña de la aplicación</label>
-      <input id="claveUnir" type="password" autocomplete="current-password" required>
+      <input id="claveUnir" aria-describedby="ayudaUnir" type="password" autocomplete="current-password" required>
       <button type="submit">Entrar</button>
     </div>
     <button id="conectarUnir" type="button" hidden>Conectar con Google</button>
@@ -86,9 +88,31 @@
 </main>
 
 <main id="principal" data-ve="inicio" hidden>
+  <div id="marca">
+    <div class="nombreMarca"><svg viewBox="0 0 42 42" width="38" height="38" aria-hidden="true">
+      <rect x="1" y="1" width="40" height="40" rx="13" fill="#482976"/>
+      <path d="M10 19v13h22V19" fill="#ffd090"/><path d="M14 23h6v9h-6ZM23 23h6v5h-6Z" fill="#4a2d70"/>
+      <path d="M11 10h20l4 7q-2.8 7-5.6 0-2.8 7-5.6 0-2.8 7-5.6 0-2.8 7-5.6 0Q9.8 24 7 17Z" fill="#ff9779"/>
+      <path d="m15 10-2.4 7q2.8 7 5.6 0l.8-7Zm8 0 .8 7q2.8 7 5.6 0L27 10Z" fill="#fff3cc"/>
+    </svg><span>Estanco</span></div>
+    <div class="marcaDerecha">
+      <button id="tapar" type="button"></button>
+      <button id="cambioLuz" type="button" aria-label="Cambiar tema"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.9 13A9 9 0 0 1 11 3a9 9 0 1 0 9.9 10Z"/></svg></button>
+    </div>
+  </div>
+  <section class="hoja" id="ejemploAntiguo" hidden>
+    <h2>Estás en un ejemplo. Aquí no ves las cajas del estanco.</h2>
+    <details><summary>Unir este aparato</summary>
+      <p>Conserva este ejemplo. Abre la aplicación en otro navegador de este aparato donde aún no esté configurada.</p>
+      <p>En el aparato que ya tiene las cajas, ve a «Conexión con los demás aparatos» y pulsa «Añadir otro aparato». Abre el código nuevo en el navegador que acabas de elegir.</p>
+      <p>Elige la cuenta del estanco y usa la contraseña de la aplicación. No borres los datos de este navegador.</p>
+    </details>
+  </section>
+  <div id="diaCab" data-p="inicio"><span id="diaTitulo"></span><span id="modoCopia">Datos del estanco</span></div>
   <header id="cabeza" hidden><button id="volver" type="button" aria-label="Volver a Inicio">‹</button><h1 id="nombrePantalla"></h1></header>
   <section class="grande" data-p="inicio">
-    <div class="mandos"><p id="cuando"><span id="titulo"></span><span id="dias"></span></p><button id="tapar" type="button"></button></div>
+    <div class="plaza" aria-hidden="true"></div>
+    <div class="mandos"><p id="cuando"><span id="titulo"></span><span id="dias"></span></p></div>
     <p id="estadoLectura" role="status" class="aviso"></p>
     <div id="comparacionSaca">
       <div id="escenarioSin" hidden>
@@ -105,7 +129,12 @@
       <span>Ver pagos previstos</span><strong id="totalPrevistos"></strong>
       <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><path d="m9 5 7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
     </button>
-    <div id="saldoHoy" hidden></div>
+    <details id="saldoPanel" hidden><summary><span>Disponible hoy</span><strong id="importeHoy"></strong></summary><div id="saldoHoy" hidden></div></details>
+  </section>
+  <section id="resumenDia" data-p="inicio" class="tarjeta" hidden aria-label="Resumen de jornada"></section>
+  <section id="recorrido" data-p="inicio" class="tarjeta" hidden aria-label="Previsión hasta la saca"></section>
+  <section id="balanceCiclo" data-p="inicio" class="tarjeta" hidden aria-label="Qué ha cambiado en este ciclo"></section>
+  <section id="infoLectura" class="hoja" data-p="inicio">
     <button id="actualizar" type="button" hidden>Actualizar</button>
     <p id="avisoActualizar" class="aviso bien" role="status"></p>
     <button id="ponerFalta" type="button" hidden>Poner lo que falta</button>
@@ -116,7 +145,7 @@
       <ul id="listaChat"></ul>
     </details>
     <details id="masCifra">
-      <summary>Más detalle</summary>
+      <summary>Más detalle de la previsión</summary>
       <p id="sin"></p>
       <p id="ritmo"></p>
       <ul id="segun"></ul>
@@ -154,6 +183,7 @@
   <ul id="avisos" data-p="avisos" hidden></ul>
   <section class="hoja" id="version" data-p="inicio" hidden><div id="filasVersion"></div></section>
   <section class="hoja" id="persona" data-p="inicio" hidden><div id="filasPersona"></div></section>
+  <section class="hoja" id="paresLibro" data-p="inicio" hidden></section>
   <section class="hoja" id="gemelos" data-p="inicio" hidden><div id="filasGemelos"></div></section>
   <section class="hoja" id="compartido" data-p="inicio" hidden>
     <p id="textoCompartido"></p>
@@ -183,6 +213,12 @@
     <details>
       <summary>Por qué ha cambiado la cifra<small id="resumenDesde"></small></summary>
       <div id="filasDesde"></div>
+    </details>
+  </section>
+  <section class="hoja" id="planesPropios" data-p="dinero" hidden>
+    <details>
+      <summary>Previsión por establecimiento<small id="estadoPlanes"></small></summary>
+      <div id="consultaPlanes"></div>
     </details>
   </section>
   <section class="hoja" id="motor" data-p="dinero" hidden>
@@ -343,15 +379,27 @@
       <ul id="filasUltimo"></ul>
     </details>
   </section>
+  <section class="hoja" id="cierreEjercicio" data-p="mas" hidden>
+    <details>
+      <summary>Cierre de 2026 y traslado<small id="estadoCierre"></small></summary>
+      <div id="consultaCierre"></div>
+    </details>
+  </section>
+  <section class="hoja" id="diarioFiscal" data-p="mas" hidden>
+    <details>
+      <summary>Diario fiscal<small id="estadoFiscal"></small></summary>
+      <div id="consultaFiscal"></div>
+    </details>
+  </section>
   <section class="hoja" id="actuales" data-p="mas" hidden>
     <details>
-      <summary><span id="tituloActuales">Números de los Excel</span><small id="resumenActuales" class="duda"></small></summary>
+      <summary><span id="tituloActuales">Registro de la aplicación</span><small id="resumenActuales" class="duda"></small></summary>
       <p id="diceActuales"></p>
-      <button id="elegirCarpeta" type="button" class="suave" hidden>Elegir la carpeta de los Excel</button>
+      <button id="elegirCarpeta" type="button" class="suave" hidden>Elegir la carpeta de datos</button>
       <p id="notaActuales" class="nota"></p>
       <p id="avisoActuales" class="aviso" role="status"></p>
       <div id="paraExcel" hidden>
-        <h3 id="tituloParaExcel">Para los chats de los Excel</h3>
+        <h3 id="tituloParaExcel">Para Arquitecto Contable</h3>
         <p class="nota" id="notaParaExcel"></p>
         <ul id="avisosExcel" class="nota"></ul>
       </div>
@@ -430,15 +478,15 @@
   </section>
   <section class="hoja" id="respaldo" data-p="mas">
     <details>
-      <summary>Copia de seguridad y Excel<small id="resumenCopia" class="duda"></small></summary>
+      <summary>Copia de seguridad<small id="resumenCopia" class="duda"></small></summary>
       <p id="diceCopia"></p>
       <button id="hacerCopia" type="button">Guardar una copia</button>
       <p class="nota">Pon antes el pincho y elígelo al guardar. El archivo va cerrado: solo se abre con la contraseña de ahora. No lleva los archivos originales de Strator, las máquinas y el banco, solo sus cifras.</p>
       <p id="diceMios" class="nota" hidden></p>
       <button id="comprobarCopia" type="button" class="suave">Comprobar una copia</button>
       <input id="archivoComprobar" type="file" hidden>
-      <button id="sacarExcel" type="button" class="suave">Sacar los datos a Excel</button>
-      <p class="nota">El Excel no lleva contraseña: lo puede leer quien tenga el archivo. Lo que cambies en él no vuelve aquí.</p>
+      <button id="sacarExcel" hidden disabled type="button" class="suave">Sacar los datos a Excel</button>
+
       <div id="sitioRecuperar" hidden>
         <button id="recuperarMios" type="button" class="suave">Recuperar los archivos de cada día</button>
         <p class="nota">Solo si se ha roto el ordenador. Los baja de Drive a una carpeta vacía que elijas en este.</p>

@@ -1,5 +1,5 @@
 // Guardar una copia, comprobarla y sacar los datos a Excel. Solo pantalla.
-import { leerCopia, abrirCopia, estadoCopia, anotaCopia, copiaApuntada, fecha, sello } from './copia.js';
+import { leerCopia, abrirCopia, hayCopiaPosterior, estadoCopia, anotaCopia, copiaApuntada, fecha, sello } from './copia.js';
 import { hojas } from './hojas.js';
 import { libro } from './excel.js';
 import { controlCarpeta, deCarpeta, copiar, recuperar, diceMios } from './originales.js';
@@ -58,8 +58,9 @@ $('archivoComprobar').addEventListener('change', (ev) => {
   if (f) conBoton($('comprobarCopia'), async (mio, dice) => {
     const c = await leerCopia(f), m = mio.llaveDe(c.llave.familia);
     if (!m) { dice('Esta copia se cerró con otra contraseña que este aparato no conoce. Aquí no la puedo comprobar'); return; }
-    const d = await abrirCopia(c, m.maestra); await apuntarCopia(mio, c, d);
-    dice(`${d.danadas ? 'La copia se puede abrir, pero no está entera' : 'La copia está bien'}: ${resumen(c.cuando, d.contenidos.size)}.${m.vieja ? ' Se abre con la contraseña de antes, no con la de ahora.' : ''}${d.danadas ? ` Al hacerla había ${d.danadas} caja(s) dañada(s) que no entraron.` : ''}`, !m.vieja && !d.danadas);
+    const d = await abrirCopia(c, m.maestra), anterior = hayCopiaPosterior(mio.contenidos, c.cuando);
+    await apuntarCopia(mio, c, d);
+    dice(`${d.danadas ? 'La copia se puede abrir, pero no está entera' : 'La copia está bien'} · ${resumen(c.cuando, d.contenidos.size)}.${anterior ? ' Consta otra copia completa más reciente.' : ' Comprueba que sea la fecha que necesitas.'}${m.vieja ? ' Se abre con la contraseña de antes, no con la de ahora.' : ''}${d.danadas ? ` Al hacerla había ${d.danadas} caja(s) dañada(s) que no entraron.` : ''}`, !m.vieja && !d.danadas && !anterior);
   });
 });
 
@@ -96,8 +97,10 @@ async function unaCopia() {
     // Conservar la última copia coherente. Un libro más reciente sin sus
     // documentos daría una cifra distinta al recuperar en otro ordenador.
     if (hay.indiceDanado || diarios < control.diarios) throw new Error('la carpeta de cada día no está entera');
-    const r = await copiar({ hay: lista, completa: hay.entera, con: mio.con(), llaveDe: mio.llaveDe, drive: DRIVE, sabe: t.sabe, apunta, sigue }); if (!r) return;
+    const r = await copiar({ hay: lista, completa: hay.entera, con: mio.con(), llaveDe: mio.llaveDe, drive: DRIVE, referencia: t.referencia, sabe: t.sabe, apunta, sigue }); if (!r) return;
     if (!hay.entera) throw new Error('la carpeta de cada día no está entera');
+    if (!r.referencia) throw Object.assign(new Error('Respaldo incompleto. Mantengo la última referencia confirmada'),{dicho:true});
+    t.referencia = r.referencia;
     control.diarios = diarios;
     t.motivo = '';
     Object.assign(t, { ultima: t.carpetas.indexOf(control), diarios, sello: hay.sello, familia: llave.familia, cuando: Date.now(), total: r.total - r.faltan.length, faltan: r.faltan, desde: null }); await apunta(t.sabe ?? {});
@@ -110,7 +113,8 @@ export const copiarOriginales = () => (copiando ??= unaCopia().catch((e) => { co
 $('recuperarMios').addEventListener('click', (ev) => conBoton(ev.target, async (mio, dice) => {
   const c = await window.showDirectoryPicker({ id: 'recuperar', mode: 'readwrite' });
   const elegirIncompleta = (entera,parcial) => window.confirm(`Hay una copia completa del ${entera} y otra más reciente del ${parcial}, incompleta. ¿Quieres rescatar los archivos de la más reciente? Si cancelas, se recuperará la completa.`);
-  const r = await recuperar({ carpeta: c, drive: DRIVE, elegirIncompleta, llaveDe: mio.llaveDe, sigue: () => Boolean(ctx), dice: (n, de) => dice(`Bajando ${n} de ${de}…`, true) }); if (!r) return;
+  const referencia = (await almacen.leerAjuste(MIOS))?.referencia;
+  const r = await recuperar({ carpeta: c, drive: DRIVE, referencia, elegirIncompleta, llaveDe: mio.llaveDe, sigue: () => Boolean(ctx), dice: (n, de) => dice(`Bajando ${n} de ${de}…`, true) }); if (!r) return;
   const otras = r.otrosDiarios ? ` Quedan fuera ${r.otrosDiarios} documentos de otras copias.` : '';
   if (r.incompleta || (!r.sirve && (r.sinBajar || r.sinAbrir))) {
     const falta = r.faltan?.length ? ' Faltan ' + r.faltan.join(', ') + '.' : '';
@@ -120,7 +124,7 @@ $('recuperarMios').addEventListener('click', (ev) => conBoton(ev.target, async (
     dice(`Recuperados ${r.archivos} archivos. Revisión pendiente.${fechas}${aviso}${falta}${paquetes}${otras} No uses esta carpeta para la cuenta hasta revisarla.`);
     return;
   }
-  const uso = r.sirve ? 'Esa carpeta ya sirve para la aplicación.' : 'Faltan el libro y la lista de los Excel. Dejo la carpeta pendiente de revisión.';
+  const uso=r.sirve?'La carpeta contiene el registro y ha pasado el control de recuperación.':'Falta verificar el registro de la aplicación. La carpeta queda pendiente de revisión.';
   const aviso = r.sinBajar || r.sinAbrir ? ' Hay paquetes anteriores que no se han podido leer. Esta copia está completa.' : '';
   dice(`Recuperados ${r.archivos} archivos y comprobados uno a uno. ${uso}${aviso}${otras}`,r.sirve);
 }));

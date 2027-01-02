@@ -1,5 +1,6 @@
 // La cuenta de la saca. Reglas en REGLAS.md. Sin pantalla ni almacén: entran datos y salen líneas.
 import { euros, dia, sumarDias, diasEntre, corta } from './dinero.js';
+import { reflejado, reservar } from './conciliar.js';
 
 const DIAS_TABLA = 28, FALTA_DECIR = 'falta decir cuánto hay';
 // El recuento, por sitios (S10). `queda` es el cambio fijo: está en el recuento, pero no se puede usar.
@@ -179,7 +180,7 @@ export function calcular(d, apuntes = []) {
   const bancoNuevo = bancos.map((b) => b.cuando).sort().at(-1) ?? '', entreBancos = (t) => t > foto('banco') && t <= bancoNuevo;
   const enDuda = (texto, importe, t) => avisos.push(`${texto}, ${euros(Math.abs(importe))}, el ${corta(t)}: los saldos de los bancos son de momentos distintos y puede estar ya en uno. ${importe < 0 ? 'Lo resto por prudencia' : 'No lo sumo'}. Se arregla con los movimientos de los dos bancos bajados a la vez`);
   const restan = new Set(), luego = new Set(), porAclarar = new Set();
-  const resta = (p) => Boolean(p) && p.con !== 'aparte' && (p.pagado ? p.pagado > foto(p.de, p) : Boolean(p.vence) && dia(p.vence) <= pago);
+  const resta = (p) => Boolean(p) && p.con !== 'aparte' && (p.pagado ? (!p.pagado.includes('T')||p.pagado<=ahora) && !reflejado(p,bancos) && p.pagado > foto(p.de, p) : reservar(p,saca.pago) || Boolean(p.vence) && dia(p.vence) <= pago);
   if (revisarRecargas(saca, d.pagos, resta, suma)) {
     incompleta.push('si las recargas de Otros pagos ya están incluidas en Logista');
     avisos.push('Posible doble descuento de recargas. Compara la referencia y el periodo de Logista con Otros pagos. Si es la misma liquidación, corrige el duplicado en origen y actualiza. Si son distintas, conserva ambas y comprueba la cuenta a mano. La cifra seguirá pendiente mientras haya duda.');
@@ -191,19 +192,35 @@ export function calcular(d, apuntes = []) {
       if (!si.length) { pon('aparte', p.texto, null, 'hay dos datos distintos: de esta saca no resta con ninguno'); continue; }
       incompleta.push(p.texto); pon('antes', p.texto, null, 'hay dos datos distintos', { dia: si.map((q) => dia(q.vence ?? q.pagado)).sort()[0] }); continue;
     }
+    if(p.pagado?.includes('T')&&p.pagado>ahora){
+      avisos.push(p.texto+': pago posterior a la consulta. Aún no se descuenta del disponible');
+      if(p.vence&&dia(p.vence)<=pago&&p.con!=='aparte')pon('antes',p.texto,p.importe,'Pendiente hasta la hora del pago',{dia:dia(p.vence)});
+      continue;
+    }
     if (p.pagado) {
-      if (p.con === 'aparte' || p.pagado <= foto(p.de, p)) continue;
+      if (reflejado(p,bancos) || p.con === 'aparte' || p.pagado <= foto(p.de, p)) continue;
       restan.add(p.recibo);
       if (p.importe == null) incompleta.push(p.texto); else if (p.de === 'banco' && entreBancos(p.pagado)) enDuda(p.texto, -p.importe, p.pagado);
       pon('hay', `Pagado: ${p.texto}`, p.importe == null ? null : -p.importe, `pagado el ${corta(p.pagado)}`, { cuando: p.pagado, extra: p.de === 'banco', sitio: p.de === 'banco' ? 'banco' : p.sale ?? p.sitio });
       continue;
     }
+    if (reservar(p,saca.pago)) {
+      // Solo en previsión. No crear un vencimiento ni alterar lo que hay hoy.
+      restan.add(p.recibo);
+      if (!Number.isSafeInteger(p.importe) || p.importe<0) incompleta.push(p.texto);
+      pon('antes',p.texto,p.importe,'Reserva anterior a la saca, sin fecha de pago',{reserva:true,idPago:p.codigo||p.idPago||(typeof p.deExcel==='string' && p.deExcel.startsWith('#')?p.deExcel:null)});
+      continue;
+    }
     if (p.con !== 'aparte') (p.vence && dia(p.vence) <= pago ? restan : luego).add(p.recibo);
+    if (p.reserva?.momento==='despues' && !p.vence && p.con!=='aparte') {
+      pon('aparte',p.texto,p.importe,'Pendiente para después de la saca, sin fecha de pago');
+      continue;
+    }
     if (p.con === 'aparte') { pon('aparte', p.texto, p.importe, `se paga con ${p.conQue}`); continue; }
     if (!p.vence) { pon('aparte', p.texto, p.importe, 'sin fecha: no está restado'); avisos.push(`${p.texto}: falta la fecha de pago`); continue; }
     if (dia(p.vence) > pago) continue;
     const vencido = dia(p.vence) < dia(ahora);
-    pon('antes', p.texto, p.importe, p.domiciliado ? `${vencido ? 'tocaba' : 'lo cobra el banco'} el ${corta(p.vence)}${vencido ? ': el banco todavía no lo ha cobrado' : ''}` : `${vencido ? 'venció' : 'vence'} el ${corta(p.vence)}${vencido ? ', sin confirmar' : ''}`, { dia: dia(p.vence) });
+    pon('antes', p.texto, p.importe, p.domiciliado ? `${vencido ? 'tocaba' : 'lo cobra el banco'} el ${corta(p.vence)}${vencido ? ': el banco todavía no lo ha cobrado' : ''}` : `${vencido ? 'venció' : 'vence'} el ${corta(p.vence)}${vencido ? ', sin confirmar' : ''}`, { dia: dia(p.vence),idPago:p.codigo||p.idPago||(typeof p.deExcel==='string' && p.deExcel.startsWith('#')?p.deExcel:null) });
     if (p.importe == null) incompleta.push(p.texto);
     if (!p.con) avisos.push(`${p.texto}: no dice con qué dinero se paga. Se resta por prudencia`);
   }
@@ -217,6 +234,7 @@ export function calcular(d, apuntes = []) {
 
   // Entradas posteriores (R1c, R1b)
   for (const e of d.entradas || []) {
+    if(e.cuando>ahora)continue;
     // Entre dos cortes no se sabe si ya está: lo que sale se quita y lo que entra no se suma.
     if (e.en === 'banco' && entreBancos(e.cuando)) enDuda(e.texto, e.importe, e.cuando);
     if (e.cuando <= (e.importe > 0 ? (e.en === 'caja' ? suyo(e) ?? hasta : bancoNuevo) : foto(e.en, e))) continue;
@@ -298,6 +316,17 @@ export function calcular(d, apuntes = []) {
       const efectivo = c?.importe ?? s?.efectivo;
       if (c?.importe != null || s) {
         if (!yaPaso(t)) vendido += (s?.efectivo != null ? s.efectivo - deMas(s) : efectivo ?? 0) + (s?.tarjeta ?? 0);
+        // El cambio de cajero no cierra el turno. La R3 de tienda prevé caja,
+        // sin tarjeta ni entradas y salidas ajenas a ventas. Una caja contada manda.
+        if (cuenta && !cerrado && !c && s?.hastaParcial && s.hastaParcial.slice(0,16) <= ahora &&
+            f === dia(ahora) && ahora < cuando && Number.isSafeInteger(s.efectivo)) {
+          const plan = delDia.find(p => p.turno === t);
+          if (plan) {
+            const real = Math.max(0, s.efectivo - deMas(s));
+            const normal = Math.max(0, plan.normal - real), poco = Math.max(0, plan.poco - real);
+            if (normal > 0) previstas.push({dia:f, texto:corta(f)+', resto de '+t, normal, poco, estado:'cierre parcial hasta las '+s.hastaParcial.slice(11,16)});
+          }
+        }
         if (!cuenta) continue;
         if (c?.importe != null) ponContada(f, t, c, s?.efectivo != null && s.efectivo !== c.importe ? ` · el cierre dice ${euros(s.efectivo)}` : '');
         else {

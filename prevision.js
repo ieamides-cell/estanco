@@ -18,7 +18,10 @@ export function ventasTienda(lecturas, ajustes) {
     const entero = hechos.includes('día') || ajustes.turnos.every((t) => hechos.includes(t.nombre)), prod = de('productos').find((p) => p.desde === f && p.hasta === f);
     // Las ventas por producto traen también lo que va a cuenta de cliente (caja 0). Quitado eso, tienen que ser los cierres.
     const sobra = prod ? prod.total - suma(de('caja0').filter((c) => dia(c.desde) === f).map((c) => c.importe)) - vendido : null;
-    if (sobra > 0) mal.set(f, 'falta algún cierre');
+    const orden=[...cierres].sort((a,b)=>a.desde.localeCompare(b.desde));
+    if(orden.some((c,i)=>i>0&&c.desde<orden[i-1].hasta))mal.set(f,'hay cierres solapados');
+    else if (!Number.isSafeInteger(vendido) || vendido<0 || (sobra!=null&&sobra<0)) mal.set(f,'revisar las ventas frente a los cierres');
+    else if (sobra > 0) mal.set(f, 'falta algún cierre');
     else if (entero) bien.set(f, vendido);
     else mal.set(f, sobra === null ? 'falta algún cierre' : 'se abrió medio día');
   }
@@ -29,7 +32,7 @@ export function ventasTienda(lecturas, ajustes) {
 // Lo mismo en las máquinas, solo lo que entra en la hucha. Vale el día que ya había acabado al sacar el informe.
 export function ventasMaquinas(lecturas) {
   const maquinas = {}, dias = new Map();
-  for (const l of [...vigentes(lecturas).values()].filter((x) => x.tipo === 'ventas').sort((a, b) => a.cuando.localeCompare(b.cuando))) {
+  for (const l of [...vigentes(lecturas).values()].filter((x) => x.tipo === 'ventas' && x.datos.completo===true && dia(x.cuando)>x.datos.hasta).sort((a, b) => a.cuando.localeCompare(b.cuando))) {
     for (let f = l.datos.desde; f <= l.datos.hasta && f < dia(l.cuando); f = sumarDias(f, 1)) dias.set(f, l.datos.por);
   }
   const nombres = new Set([...dias.values()].flatMap((por) => Object.keys(por).map((k) => k.split('|')[0])));

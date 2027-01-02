@@ -23,7 +23,11 @@ export function camino(d, r) {
     else en(p.dia).entra.push(uno(`Ventas previstas, ${p.texto}`, p));
   }
   for (const x of deMaquina.values()) en(x.f ?? pago).entra.push(uno(x.f ? `Recogida de ${x.m}` : x.junto ? `${x.m}, sin día de recogida` : `Hucha de ${x.m}, sin día de recogida`, x));
-  for (const l of partes('antes')) en(l.dia).sale.push(uno(l.dia < hoy ? `${l.texto}, venció el ${corta(l.dia)}` : l.texto, l));
+  // El importe se inmoviliza hoy a efectos de disponibilidad prevista.
+  for (const l of partes('antes')) {
+    if(l.reserva) en(hoy).sale.push({...uno(`Reserva sin fecha de pago · ${l.texto}`,l),reserva:true});
+    else en(l.dia).sale.push(uno(l.dia < hoy ? `${l.texto}, venció el ${corta(l.dia)}` : l.texto, l));
+  }
   for (const l of partes('pagar')) en(pago).sale.push(uno(l.texto, l));
 
   const total = (xs, k) => xs.reduce((s, x) => s + x[k], 0), dentro = (k) => total(huchas.map((h) => uno('', h)), k);

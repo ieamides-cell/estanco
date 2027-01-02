@@ -15,9 +15,17 @@ export const sello = (iso) => { const t = new Date(iso); return `${t.getFullYear
 
 // `cajas`: las que hay guardadas en el aparato. Una dañada no entra, y se dice cuántas son.
 export async function hacerCopia({ maestra, llave, cajas, cuando }) {
-  const van = [], indice = []; let danadas = 0;
+  const van = [], indice = [], vistos = new Set(); let danadas = 0;
+  if (!Array.isArray(cajas) || Number.isNaN(Date.parse(cuando))) mal(ROTA);
   for (const caja of cajas) {
-    try { const c = await abrirCaja(maestra, llave, caja); indice.push({ aparato: caja.aparato, vez: c.vez, huella: await huella(caja) }); van.push(caja); } catch { danadas += 1; }
+    if (typeof caja?.aparato !== 'string' || !caja.aparato.trim()) mal(ROTA);
+    if (vistos.has(caja.aparato)) mal('El mismo aparato figura dos veces. Revisa las cajas antes de guardar la copia');
+    vistos.add(caja.aparato);
+  }
+  for (const caja of cajas) {
+    try { const c = await abrirCaja(maestra, llave, caja);
+      if (!Number.isSafeInteger(c?.vez) || c.vez < 0) throw new Error('Revisión de aparato sin identificar');
+      indice.push({ aparato: caja.aparato, vez: c.vez, huella: await huella(caja) }); van.push(caja); } catch { danadas += 1; }
   }
   if (!van.length) mal('No hay nada que copiar');
   const dentro = { llave: await huella(llave), cajas: indice, danadas };
@@ -42,14 +50,27 @@ export const llavesDe = (c) => [c.llave, ...c.cajas.map((x) => x?.llave).filter(
 export async function abrirCopia(c, maestra) {
   try {
     const d = JSON.parse(des.decode(await saca(maestra, c.indice, para(c.llave, c.cuando)))), contenidos = new Map();
-    if (d.llave !== await huella(c.llave) || d.cajas.length !== c.cajas.length) throw new Error('no coincide');
+    if (!Array.isArray(d.cajas) || !d.cajas.length || d.llave !== await huella(c.llave) ||
+        d.cajas.length !== c.cajas.length || !Number.isSafeInteger(d.danadas) || d.danadas < 0) throw new Error('no coincide');
     for (const [i, caja] of c.cajas.entries()) {
-      if (d.cajas[i].huella !== await huella(caja)) throw new Error('no coincide');
-      contenidos.set(caja.aparato, await abrirCaja(maestra, c.llave, caja));
+      const ficha = d.cajas[i];
+      if (typeof caja.aparato !== 'string' || !caja.aparato.trim() || contenidos.has(caja.aparato) ||
+          ficha.aparato !== caja.aparato || ficha.huella !== await huella(caja)) throw new Error('no coincide');
+      const info = await abrirCaja(maestra, c.llave, caja);
+      if (!Number.isSafeInteger(info.vez) || info.vez < 0 || info.vez !== ficha.vez) throw new Error('revisión distinta');
+      contenidos.set(caja.aparato, info);
     }
     return { cuando: c.cuando, contenidos, danadas: d.danadas };
   } catch { return mal(ROTA); }
 }
+
+// Se puede examinar una copia parcial, pero no convertirla en el estado del aparato.
+export function exigirCopiaCompleta(d) {
+  if (!d?.contenidos?.size || d.danadas !== 0) mal('La copia está incompleta. No se ha cargado nada. Conserva el archivo y busca una copia entera');
+  return d;
+}
+export const hayCopiaPosterior = (contenidos, cuando) =>
+  contenidos.some(x => Date.parse(x?.copia?.cuando) > Date.parse(cuando));
 
 // Cómo va lo de las copias, mirando lo que han apuntado todos los aparatos. `falta`: toca hacer otra.
 // Lo que queda apuntado de una copia ya comprobada. Una en la que faltaban datos no vale por una entera: se guarda aparte y no tapa la última buena.

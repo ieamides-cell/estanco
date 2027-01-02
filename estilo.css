@@ -24,6 +24,7 @@ label { display: block; font-size: 15px; color: var(--gris); margin: 10px 0 4px;
 input, select, button { font: inherit; width: 100%; min-height: 48px; border-radius: 12px; border: 1px solid var(--borde); padding: 8px 12px; background: var(--hoja); color: inherit; }
 button { margin-top: 14px; background: var(--lleno) linear-gradient(100deg, #3d2bb8, #6a2bc0 55%, #b02fa0) border-box; border-color: transparent; color: #fff; font-weight: 600; }
 button.suave { background: var(--hoja); border-color: var(--borde); color: var(--violeta); }
+button.verClave { margin-top: 8px; }
 button:disabled { opacity: .5; }
 :focus-visible { outline: 3px solid var(--foco); outline-offset: 2px; }
 #sinAcceso { padding: 0 4px; color: var(--gris); font-size: 15px; }
@@ -240,7 +241,7 @@ html.letra main { zoom: 1.18; }
 /* Cada apartado cerrado es una fila grande, con su flecha */
 #principal > :is(.hoja, form) > details > summary { position: relative; list-style: none; padding: 14px 32px 8px 0; font-size: 18px; }
 #principal > :is(.hoja, form) > details > summary::-webkit-details-marker { display: none; }
-#principal > :is(.hoja, form) > details > summary::after { content: '›'; position: absolute; right: 4px; top: 50%; font-size: 28px; line-height: 1; transform: translateY(-50%); }
+#principal > :is(.hoja, form) > details > summary::after { content: '›'; position: absolute; right: 2px; width: 28px; height: 28px; text-align: center; top: 50%; font-size: 28px; line-height: 1; transform: translateY(-50%); }
 #principal > :is(.hoja, form) > details[open] > summary::after { transform: translateY(-50%) rotate(90deg); }
 #margen { border-left: 5px solid var(--violeta); }
 #margen.falta { border-left-color: var(--rojo); }
@@ -333,3 +334,5 @@ html.tapado #principal .suman { filter: blur(9px); }
 .grupoPago input[type=checkbox] { width: 22px; height: 22px; flex: none; }
 .grupoPago button { margin: 4px; }
 html.tapado .grupoPago { visibility: hidden; }
+html.tapado #principal #paresLibro, #principal.lecturaDudosa #paresLibro { display: none !important; }
+#paresLibro, #ejemploAntiguo { overflow-wrap: anywhere; }

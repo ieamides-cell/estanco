@@ -1,16 +1,18 @@
-// Los Excel que 5 EXCEL ha dado por buenos (S21, S22 y S23). Sin pantalla: entra lo que hay en la carpeta y salen filas; entran filas y sale la base de la cuenta.
-// Solo se lee la hoja APLICACION de Tesorería y del Motor. Si una huella no coincide con la lista, no se usa ninguno.
+// Registro acumulativo del ensayo. Los XLSX de origen se reconocen exclusivamente en archivos.js.
 import { euros, dia, sumarDias, diasEntre, corta, aCentimos } from './dinero.js';
-import { csv, excel, plano } from './leer.js';
-import { componer, vigentes } from './archivos.js';
+import { csv, plano } from './leer.js';
+import { componer, vigentes, masNueva } from './archivos.js';
 import { DEL_EXCEL, lista, movimientosDe, dato, prever, comoSaca, pagadas, festivo, abiertoAntes, diasPagados, preverMano } from './mano.js';
 import { revisarFacturas, conRecibos, conCobrados } from './logista.js';
 import { conCorte } from './corte.js';
 import { justificanteDe } from './cajero.js';
 import { gastos } from './gastos.js';
+import { conciliar } from './conciliar.js';
+import { elegirPropia } from './hipotesis.js';
+import { ejercicioDe, verificarOperaciones, esDelTraslado, independienteDe } from './ejercicio.js';
+import { reconstruirFiscal, vistaPlanes } from './expediente.js';
 
-export const LISTA = 'ACTUALES.csv', HOJA = 'APLICACION', LIBRO = 'LIBRO_2027.csv';
-const LIBROS = { 'TESORERIA_ACTUAL.xlsx': 'Tesorería', 'MOTOR_ACTUAL.xlsx': 'Motor' }, CUANTOS = 5;
+export const HOJA = 'APLICACION', LIBRO = 'LIBRO_2027.csv';
 const COLUMNAS = { clave: 'clave', concepto: 'concepto', fecha: 'fecha', hora: 'hora', importe: 'importe', sabe: 'como se sabe', con: 'con que se paga', codigo: 'codigo', donde: 'donde', caso: 'caso', estado: 'estado', incluye: 'que incluye' };
 const CLAVES = ['movimiento', 'corte', 'recuento', 'cambio', 'saca', 'pago', 'prestamo', 'prevision', 'ingreso', 'caja', 'gasto', 'casa'], ESTADOS = ['', 'pendiente', 'pagado', 'cobrado', 'por confirmar'];
 const hex = async (b) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', b))].map((x) => x.toString(16).padStart(2, '0')).join('');
@@ -48,57 +50,80 @@ export function filasDe(tabla, libro, sitio = `fila # de la hoja ${HOJA}`) {
   return { filas, avisos };
 }
 
-// `dame(nombre)`: los bytes de ese archivo de la carpeta, o null. `vistos`: las listas que ya se leyeron.
-// Devuelve { igual }, { fallo } o { lectura }. Con fallo se sigue con lo de antes.
-export async function leerActuales(dame, vistos = []) {
-  const indice = await dame(LISTA); if (!indice) return { fallo: `En esa carpeta no está la lista ${LISTA}. ¿Es la carpeta ESTANCO_ACTUALES?` };
-  const id = (await hex(indice)).slice(0, 32); if (vistos.includes(id)) return { igual: id };
-  const [cab, ...filas] = csv(indice), col = (t) => cab.findIndex((c) => plano(c) === t), [a, h, desde, puesto] = ['archivo', 'sha-256', 'actual desde', 'puesto aqui'].map(col);
-  if (Math.min(a, h, desde, puesto) < 0 || filas.length !== CUANTOS || Object.keys(LIBROS).some((n) => !filas.some((f) => f[a] === n))) return { fallo: 'La lista de los Excel está a medias' };
-  const libros = {};
-  for (const f of filas) {
-    const b = await dame(f[a]);
-    if (!b || await hex(b) !== f[h].toLowerCase()) return { fallo: `${f[a]} no es el que dice la lista. No uso ninguno de los nuevos` };
-    if (LIBROS[f[a]]) libros[LIBROS[f[a]]] = b;
-  }
-  const todo = [], avisos = [], sin = [];
-  for (const [libro, b] of Object.entries(libros)) {
-    const x = await excel(b, HOJA); if (!x) { sin.push(libro); continue; }
-    const r = filasDe(x.filas, libro); if (r.fallo) return { fallo: r.fallo };
-    todo.push(...r.filas); avisos.push(...r.avisos);
-  }
-  const actual = filas.map((f) => f[desde]).sort().at(-1);
-  if (!todo.length) return { sinHoja: true, actual, id };
-  for (const l of sin) avisos.push(`El Excel de ${l} todavía no trae la hoja ${HOJA}`);
-  return { lectura: { clave: 'actuales', tipo: 'actuales', id, cuando: filas.map((f) => f[puesto]).sort().at(-1).replace(' ', 'T'), leido: new Date().toISOString(), datos: { actual, filas: todo, avisos } } };
-}
-
-// ---- El libro de 2027 (plan de 2027): las mismas columnas en un solo archivo, sin Excel. Lo escribe libro.py y solo se le añaden líneas.
+// Las correcciones del registro se añaden al final y preservan el historial.
 // Con el mismo código manda la última, y «anulado» la quita. La última línea dice cuántas hay: si no cuadra, está a medio escribir.
-// Sin libro devuelve null y se miran los Excel. Un libro que está y no se puede leer no deja volver a ellos: serían números de otro año.
+// Si no hay registro completo, la carpeta de ensayo conserva el anterior. No vuelve a los cinco libros.
 const NOMBRE = 'Libro de 2027', cabezas = (cab, t) => cab.findIndex((c) => plano(c) === t);
-export async function leerLibro(dame, vistos = []) {
+// La aplicación conserva una huella de las líneas originales, incluidas las ya
+// sustituidas. Corregir es añadir otra línea con su código. Una sustitución
+// silenciosa en el historial no queda oculta aunque coincidan suma y recuento.
+// Lo que se saca del registro cambia con el lector. Al cambiarlo, subir este número: lo guardado se rehace al volver a leer el registro.
+export const LECTOR=2;
+export const deEsteLector=l=>(l.datos?.lector??1)>=LECTOR;
+// Ya está leído, y por un lector igual o posterior.
+export const yaLeido=(lecturas,l)=>lecturas.some(x=>x.id===l.id&&(x.datos?.lector??1)>=(l.datos?.lector??1));
+const firmaFilas=async filas=>hex(new TextEncoder().encode(JSON.stringify(filas)));
+export async function leerLibro(dame, vistos = [], anterior = null) {
   const b = await dame(LIBRO); if (!b) return null;
-  const id = (await hex(b)).slice(0, 32); if (vistos.includes(id)) return { igual: id, libro: true };
+  const id = (await hex(b)).slice(0, 32); if (vistos.includes(id) && (!anterior||anterior.id===id)) return { igual: id, libro: true };
   const tabla = csv(b), fin = tabla.pop() ?? []; if (plano(fin[0]) === 'fin' && +fin[1] === 0 && tabla.length === 1) return null; // recién hecho, sin nada dentro
   const cab = tabla[0] ?? [], [iC, iE, iI, iA] = ['codigo', 'estado', 'importe', 'anotado'].map((t) => cabezas(cab, t));
-  if (plano(fin[0]) !== 'fin' || +fin[1] !== tabla.length - 1) return { fallo: 'El libro de 2027 está a medias. No lo uso', libro: true };
+  if (plano(fin[0]) !== 'fin' || !/^\d+$/.test(fin[1]) || fin.slice(2).some(Boolean) || +fin[1] !== tabla.length - 1) return { fallo: 'El libro de 2027 está a medias. No lo uso', libro: true };
   if (iA < 0) return { fallo: 'En el libro de 2027 falta la columna «anotado»', libro: true };
-  const ultima = new Map(); tabla.forEach((f, n) => { if (n && f[iC]) ultima.set(plano(f[iC]), n); });
+  if(iC<0||iE<0||iI<0)return {fallo:'Faltan columnas del registro. Se conserva el corte anterior',libro:true};
+  const firmas=new Set(),iD=cabezas(cab,'fecha'),iK=cabezas(cab,'clave'),iH=cabezas(cab,'hora');
+  if(cab.some(c=>!c)||new Set(cab.map(plano)).size!==cab.length)return {fallo:'El registro tiene columnas repetidas o sin identificar',libro:true};
+  const existe=f=>!!f&&Number.isFinite(Date.parse(f+'T00:00Z'))&&new Date(f+'T00:00Z').toISOString().slice(0,10)===f;
+  for(const f of tabla.slice(1)){
+    if(f.length<cab.length||f.slice(cab.length).some(Boolean))return {fallo:'El registro está a medias. Hay una fila cortada',libro:true};
+    const sello=/^(\d\d)\/(\d\d)\/(\d{4}) ([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.exec(f[iA]);
+    if(!sello||!existe(unDia(f[iA]))||(f[iD]&&!existe(unDia(f[iD]))))return {fallo:'El registro contiene una fecha incompleta o imposible',libro:true};
+    if(f[iI]&&!Number.isSafeInteger(aCentimos(f[iI])))return {fallo:'Hay un importe incompleto en el registro',libro:true};
+    if(iK<0||!CLAVES.includes(plano(f[iK])))return {fallo:'Se ha encontrado una clase de operación desconocida. Revisa el registro',libro:true};
+    const estado=plano(f[iE]);
+    if(!ESTADOS.includes(estado)&&estado!=='anulado')return {fallo:'Estado de operación desconocido. Revisa el registro',libro:true};
+    if(f[iH]&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(f[iH]))return {fallo:'Hora de operación incorrecta en el registro',libro:true};
+    if(!f[iC])continue;
+    const k=JSON.stringify(f);
+    if(firmas.has(k))return {fallo:'Hay una línea repetida con el mismo código en el registro. Se conserva el corte anterior',libro:true};
+    firmas.add(k);
+  }
+  const previo=anterior?.historial;
+  if(previo && (!Number.isSafeInteger(previo.n)||previo.n<1||previo.n>tabla.length-1||
+       await firmaFilas(tabla.slice(0,previo.n+1))!==previo.huella))
+    return {fallo:'El registro es anterior o ha cambiado una línea ya guardada. Se mantiene el corte anterior',libro:true};
+  let separadas;
+  try{separadas=verificarOperaciones(tabla)}
+  catch(e){return {fallo:e?.corte?e.message:'No se pudo contrastar la procedencia de las operaciones',libro:true}}
+  if(vistos.includes(id))return {igual:id,libro:true};
+  const historial={n:tabla.length-1,huella:await firmaFilas(tabla)};
+  const ultima = new Map(), previas=new Map();
+  tabla.forEach((f,n)=>{if(!n||!f[iC])return;
+    const k=plano(f[iC]),prev=tabla[ultima.get(k)];
+    if(prev&&plano(prev[iE])==='pendiente'&&plano(f[iE])==='pagado'){
+      const pasada=prev.map((x,i)=>i===iI&&aCentimos(x)!==null?(aCentimos(x)/100).toFixed(2):x);
+      const anterior=filasDe([cab,pasada],NOMBRE).filas[0];
+      if(anterior)previas.set(k,anterior);
+    }
+    ultima.set(k,n);
+  });
   // Las que ya no valen se quedan en blanco: así el número de línea que se dice es el del archivo.
   const vale = tabla.map((f, n) => (!n ? f : (f[iC] && ultima.get(plano(f[iC])) !== n) || plano(f[iE]) === 'anulado' ? [] : f.map((x, i) => { const c = i === iI ? aCentimos(x) : null; return c === null ? x : (c / 100).toFixed(2); })));
   const { filas, avisos, fallo } = filasDe(vale, NOMBRE, 'línea #'); if (fallo) return { fallo: 'En el libro de 2027 falta alguna columna', libro: true };
+  // Las confirmaciones salen del registro entero: la última línea sola no dice si la otra operación existía o ha cambiado.
+  for(const f of filas){const x=separadas.get(plano(f.codigo));if(x)f.separadas=x}
+  for(const f of filas)if(f.estado==='pagado'&&previas.has(plano(f.codigo)))f.pendienteAnterior=previas.get(plano(f.codigo));
   const de = tabla.slice(1).map((f) => { const m = (f[iA] ?? '').match(/^(\d\d)\/(\d\d)\/(\d{4}) (\d\d:\d\d)/); return m ? `${m[3]}-${m[2]}-${m[1]}T${m[4]}` : ''; }).sort().at(-1) || `${new Date().getFullYear()}-01-01T00:00`;
   // Mostrar las operaciones del chat sin llevar al navegador el campo libre de procedencia.
   const [autor, concepto, donde, tipo, fecha, hora] = ['quien', 'concepto', 'donde', 'clave', 'fecha', 'hora'].map((k) => cabezas(cab, k));
-  const delChat = tabla.slice(1).filter((f) => ['chat', 'arquitecto'].includes(plano(f[autor] ?? '')));
+  const delChat = tabla.slice(1).filter((f) => ['chat', 'arquitecto', 'arquitecto contable'].includes(plano(f[autor] ?? '')));
   const registro = delChat.slice(-20).reverse()
     .map((f) => ({
       fecha: f[iA], concepto: f[concepto] || f[tipo], lugar: f[donde], importe: aCentimos(f[iI]), estado: f[iE],
       tipo: plano(f[tipo]), dia: unDia(f[fecha] ?? ''), hora: unaHora(f[hora] ?? ''),
       sustituido: Boolean(f[iC] && tabla[ultima.get(plano(f[iC]))] !== f)
     }));
-  return { lectura: { clave: 'libro', tipo: 'actuales', id, cuando: de, leido: new Date().toISOString(), datos: { actual: dia(de), filas, avisos, libro: true, ...(registro.length ? { registro, totalRegistro: delChat.length } : {}) } } };
+  return { lectura: { clave: 'libro', tipo: 'actuales', id, historial, cuando: de, leido: new Date().toISOString(), datos: { actual: dia(de), filas, avisos, libro: true, lector: LECTOR, ...(registro.length ? { registro, totalRegistro: delChat.length } : {}) } } };
 }
 // Con el libro, lo que decía «Excel» dice «libro». Solo cambian las palabras: los números son los mismos.
 const PALABRAS = [[/ de la hoja APLICACION/g, ''], [/\bde los Excel\b/g, 'del libro'], [/\blos Excel\b/g, 'el libro'], [/\bExcel\b/g, 'libro'], [/\b(el|al|del) motor\b/gi, '$1 libro']];
@@ -109,7 +134,9 @@ const conLibro = (x, k) => (typeof x === 'string' ? (NUESTRAS.has(k) ? deLibro(x
 // ---- De filas a la cuenta
 const sitioDe = (t) => { const p = plano(t); return p === 'casa' ? 'casa' : p === 'estanco' || p === 'tienda' ? 'estanco' : /^banco\b/.test(p) ? 'banco' : /^maquina\b/.test(p) ? 'maquina' : null; };
 const maquinaDe = (t) => t.replace(/^\s*m[aá]quina\s*:?\s*/i, '').trim();
-export const mismaMaquina = (a, b) => { const [x, y] = [a, b].map((t) => plano(maquinaDe(t))); return Boolean(x && y) && (x.includes(y) || y.includes(x)); };
+const nombreEquipo=t=>maquinaDe(String(t??'')).normalize('NFC').replace(/\s+/g,' ').trim().toLocaleLowerCase('es').replace(/^bar (?=\S)/,'');
+export const mismaMaquina=(a,b)=>!!nombreEquipo(a)&&nombreEquipo(a)===nombreEquipo(b);
+const referenciaHucha=f=>f.codigo?.startsWith('AP26-')?f.codigo.slice(5):null;
 const sumaMin = (h, n) => { const [a, b] = h.split(':').map(Number), t = Math.min(1439, a * 60 + b + n); return `${dos(Math.floor(t / 60))}:${dos(t % 60)}`; };
 const instante = (f) => `${f.dia}T${f.hora ?? '00:00'}`, cuandoDice = (t) => `${corta(t)} a las ${t.slice(11)}`;
 const cerca = (a, b, n = 3) => Boolean(a && b) && Math.abs(diasEntre(a, b)) <= n;
@@ -379,7 +406,7 @@ function movimientosLibro(base, hechos, v, ahora, dudas) {
   return {...base, entradas:[...(base.entradas??[]),...entradas],movidos:[...(base.movidos??[]),...movidos],
     recogidas:[...(base.recogidas??[]).filter(p=>p.importe!=null || !recogidasMano.some(r=>r.maquina===p.maquina && dia(r.cuando)===dia(p.cuando))),...recogidasMano]};
 }
-export function antes(base, { filas: todas, avisos, actual, libro }, v, ahora, ls = []) {
+export function antes(base, { filas: todas, avisos, actual, libro, lector = 1 }, v, ahora, ls = []) {
   const filas = todas.filter((f) => !esCaja(f)), turnoCaja = (f) => { const t = plano(f.texto), T = base.ajustes.turnos; return (T.find((x) => t.includes(plano(x.nombre))) ?? T.find((x) => f.hora && f.hora <= sumaMin(x.cierra, 60) && f.hora > x.abre))?.nombre; };
   const cajas = todas.filter((f) => esCaja(f) && f.dia && f.estado !== 'por confirmar').map((f) => ({ dia: f.dia, turno: turnoCaja(f), importe: f.importe, contada: f.clave === 'recuento' || /^contad/.test(f.sabe), texto: f.texto }));
   // Sin fecha: un pago, un préstamo por devolver y lo que está por confirmar se enseñan aparte, sin contar.
@@ -628,7 +655,7 @@ export function antes(base, { filas: todas, avisos, actual, libro }, v, ahora, l
   const entran = [...hechos('ingreso'), ...hechos('prestamo').filter((f) => f.estado === 'cobrado').map((f) => ({ ...f, texto: `Préstamo recibido${f.codigo ? ` ${f.codigo}` : ''}` }))], entradas = [], E = [...(base.entradas ?? [])];
   for (const f of entran) {
     if (f.estado !== 'cobrado') { aparte.push({ texto: f.texto, importe: f.importe, estado: f.estado === 'por confirmar' ? 'por confirmar: no está sumado' : `se espera el ${corta(f.dia)}: no está sumado` }); continue; }
-    if (plano(f.sabe) !== 'independiente' && E.some(e => e.trasladoLibro && e.importe===f.importe && e.en===enDe(f) && cerca(dia(e.cuando),f.dia))) {
+    if (!independienteDe(f.sabe)?.de('traslado') && E.some(e => e.trasladoLibro && e.importe===f.importe && e.en===enDe(f) && cerca(dia(e.cuando),f.dia))) {
       dudas.push('Confirmar si ' + (f.codigo || f.texto) + ' es un ingreso independiente del traslado');
     }
     const en = enDe(f), i = E.findIndex((e) => !e.trasladoLibro && e.importe === f.importe && e.en === en && cerca(dia(e.cuando), f.dia)), [suya] = i >= 0 ? E.splice(i, 1) : [];
@@ -638,23 +665,36 @@ export function antes(base, { filas: todas, avisos, actual, libro }, v, ahora, l
   const sabidos = [...entran, ...deE].filter((f) => f.estado === 'cobrado' || f.estado === 'pagado');
   for (const e of E) { entradas.push(e); if (!sabidos.some((f) => f.importe === Math.abs(e.importe) && cerca(dia(e.cuando), f.dia)) && !callado(e.texto, Math.abs(e.importe), e.cuando, e.en, e.importe < 0, suSitio(e)) && e.en === 'caja' && !suSitio(e)) enMedio(e.texto, e.importe, e.cuando); }
 
-  // La previsión: primero la del motor y, el día que no la tenga, la de aquí (R6).
-  const PREV = son('prevision').filter((f) => f.estado !== 'por confirmar'), motor = (q, f) => {
-    const suyas = PREV.filter((p) => p.dia === f && (q === 'tienda' ? sitioDe(p.donde) === 'estanco' : sitioDe(p.donde) !== 'estanco' && mismaMaquina(p.donde, q)));
-    if (!suyas.length) return null;
-    const de = (casos) => { const xs = [...new Set(suyas.filter((p) => casos.includes(p.caso)).map((p) => p.importe))]; if (xs.length > 1) dice.push(`Previsión del ${corta(f)}, ${q}: el Motor trae dos cifras. No elijo`); return xs.length === 1 ? xs[0] : null; }, normal = de(['normal', 'central', '']), poco = de(['flojo', 'floja', 'poco', 'prudente']);
-    if (normal == null || poco == null) dice.push(`Previsión del ${corta(f)}, ${q}: al Motor le falta la venta ${normal == null ? 'normal' : 'floja'}. No la uso`);
-    // Un día que no se abre viene con ceros: no hay caja que pedir. Con ceros y sin ser fiesta ni día de cierre, sí se pide.
-    const cierra = q === 'tienda' && normal === 0 && poco === 0 && ((base.ajustes.cerrado ?? []).includes(new Date(`${f}T12:00Z`).getUTCDay()) || festivo(f, v));
-    return normal == null || poco == null ? null : { dia: f, normal, poco, ...(cierra ? { cerrado: true } : {}), origen: 'motor', estado: 'del motor', ...(suyas[0].hora ? { desde: suyas[0].hora } : {}) };
+  // Solo las hipótesis de la aplicación y las anotaciones propias pueden
+  // aportar ventas futuras. Las filas heredadas quedan en el histórico.
+  const propias=vistaPlanes(ls,ahora);
+  const prevista=(q,f)=>{
+    const p=elegirPropia(propias.porDia,q,f);
+    if(!p||q!=='tienda')return p;
+    const diaConfigurado=v.get('fiesta|'+f),especial=dato(v,'fiesta|'+f),excepcion=dato(v,'prev|tienda|'+f);
+    const plan=propias.filas.find(x=>x.local===q&&x.dia===f);
+    const ambiguo=diaConfigurado&&diaConfigurado.distintos.length>1;
+    const cerrado=excepcion?.cerrado===true||(!especial?.abre&&festivo(f,v));
+    const abre=especial?.abre===true||excepcion?.cerrado===false||
+       plan?.motivo==='Festivo del calendario'&&!cerrado&&!(base.ajustes.cerrado??[]).includes(new Date(f+'T12:00Z').getUTCDay());
+    if(!ambiguo&&!(cerrado&&!p.cerrado)&&!(abre&&p.cerrado))return p;
+    const aviso='Revisar el calendario y actualizar la previsión del '+corta(f)+'. Se conserva la hipótesis inicial';
+    if(f>=hoy){dudas.push(aviso);dice.push(aviso)}
+    // No contar ventas no acreditadas mientras se confirma la nueva versión.
+    return {...p,normal:0,poco:0,cerrado:true,revisar:true,estado:aviso};
   };
   const desde = recuento?.ultima?.dia ?? recuento?.sinAyer ?? dia(recuento?.tienda ?? recuento?.cuando ?? hoy);
-  const prevision = prever(v, { saca, desde, hoy, recogidas: (base.recogidas ?? []).filter((r) => r.importe == null), cerrados: base.ajustes.cerrado, motor, motorDe: (libro && PREV.map((f) => f.anotado).filter(Boolean).sort().at(-1)) || actual, maquinas: base.maquinas });
+  const prevision = prever(v, { saca, desde, hoy, recogidas: (base.recogidas ?? []).filter((r) => r.importe == null), cerrados: base.ajustes.cerrado, motor:prevista, maquinas: base.maquinas });
 
   const usados = deExcel ? ['casa', 'estanco'].filter((s) => usa[s] && !usa[s].app).map((s) => [EN[s].toLowerCase(), usa[s].cuando]) : [];
   const deAntes = (base.avisosMano ?? []).filter((a) => !(deExcel && !est?.app && a.startsWith('En el recuento hay')) && !(saca?.pago !== base.saca?.pago && a.startsWith('La saca era para')));
   const sinDia = deE.filter((f) => !f.dia && !['pagado', 'por confirmar'].includes(f.estado)).map((f) => `${f.texto}: falta la fecha de pago`);
-  return { ...base, conLibro: Boolean(libro), avisosMano: [...deAntes, ...new Set(dice), ...avisosF], avisosExcel: [...new Set([...dice, ...sinDia])], recuento, cambio, saca, pagada, ...(pagadaLibro ? { pagadaLibro } : {}), pagos, entradas, aparte, dudas: [...new Set(dudas)], prevision, fotos, usados, actual, cajas };
+  const pares = libro ? posiblesRepetidos(todas) : [];
+  const paresLibro = pares.filter(([a]) => grupoDe(a) !== 'cobrado').map(p => decisionPar(p, v));
+  const repetidos = pares.filter(p => grupoDe(p[0]) === 'cobrado' || !decisionPar(p,v).aceptada);
+  // Un cobro repetido aumenta el dinero disponible: la cuenta queda por comprobar hasta aclararlo.
+  for (const [a] of repetidos) if (a.estado === 'cobrado') dudas.push(`Si «${a.texto}» se ha cobrado una o dos veces`);
+  return { ...base, conLibro: Boolean(libro), paresLibro, avisosMano: [...deAntes, ...new Set(dice), ...repetidos.map((p) => diceRepetido(p) + (lector < LECTOR ? '. Si ya está aclarado, falta volver a leer el registro. Pulsa «Actualizar»' : '')), ...avisosF], avisosExcel: [...new Set([...dice, ...sinDia])], recuento, cambio, saca, pagada, ...(pagadaLibro ? { pagadaLibro } : {}), pagos, entradas, aparte, dudas: [...new Set(dudas)], prevision, fotos, usados, actual, cajas };
 }
 
 // Bancos y huchas: de cada uno, lo más reciente entre el Excel y los archivos de la mañana.
@@ -676,10 +716,24 @@ export function despues(d) {
     if (suyos && !n) { avisos.push(`No sé si «${b.texto}», del Excel, es una de las cuentas que ya has metido. No la sumo`); dudas.push(`Si «${b.texto}» ya está`); continue; }
     bancos.push(b); usados.push([b.texto, b.cuando]);
   }
-  const huchas = [...(d.huchas ?? [])];
-  for (const f of porSitio((x) => x.sitio === 'maquina')) {
-    const nombre = maquinaDe(f.donde), i = huchas.findIndex((h) => mismaMaquina(h.maquina, nombre)), maquina = huchas[i]?.maquina ?? (d.recogidas ?? []).find((q) => mismaMaquina(q.maquina, nombre))?.maquina ?? nombre, h = { maquina, importe: f.importe, cuando: f.cuando };
-    if (i >= 0 && h.cuando <= huchas[i].cuando) continue;
+  const huchas = [...(d.huchas ?? [])].map(h=>({...h}));
+  const medidas=fotos.filter(x=>x.sitio==='maquina').sort((a,b)=>Number(!referenciaHucha(a))-Number(!referenciaHucha(b))||a.cuando.localeCompare(b.cuando)||a.contado-b.contado);
+  const sitios=new Map();
+  for(const f of medidas){
+    const nombre=nombreEquipo(f.donde),ref=referenciaHucha(f);
+    if(ref){if(!sitios.has(nombre))sitios.set(nombre,new Set());sitios.get(nombre).add(ref)}
+  }
+  for(const f of medidas){
+    const nombre=maquinaDe(f.donde),ids=sitios.get(nombreEquipo(nombre));
+    const idMaquina=referenciaHucha(f)??(ids?.size===1?[...ids][0]:null);
+    const candidatas=huchas.filter(h=>h.idMaquina&&idMaquina?h.idMaquina===idMaquina:mismaMaquina(h.maquina,nombre));
+    if(candidatas.length>1||ids?.size>1&&(!idMaquina||candidatas.some(h=>!h.idMaquina)||(d.recogidas??[]).some(x=>mismaMaquina(x.maquina,nombre)))){
+       throw Object.assign(Error('Identificar cada hucha por su código. Hay una máquina ambigua'),{corte:true});
+    }
+    const i=huchas.indexOf(candidatas[0]),maquina=huchas[i]?.maquina??(d.recogidas??[]).find(q=>mismaMaquina(q.maquina,nombre))?.maquina??nombre;
+    const h={maquina,importe:f.importe,cuando:f.cuando,...(idMaquina?{idMaquina}:{})};
+    if(i>=0&&h.cuando===huchas[i].cuando&&h.importe!==huchas[i].importe)throw Object.assign(Error('Dos saldos para la misma hucha y hora'),{corte:true});
+    if(i>=0&&h.cuando<=huchas[i].cuando){if(idMaquina)huchas[i].idMaquina=idMaquina;continue}
     huchas[i < 0 ? huchas.length : i] = h; usados.push([`hucha de ${maquina}`, h.cuando]);
   }
   // Un recibo pendiente del banco puede ser un pago que ya está en el Excel. Ni el importe, ni el día, ni una palabra igual lo prueban: se enseñan los dos y se dice. No resta dos veces, porque sin fecha no se resta.
@@ -699,7 +753,9 @@ export function despues(d) {
 
 // Al entrar unos números nuevos se guarda uno de antes, y siempre los últimos Excel: si el libro se anula, tienen que estar para volver a ellos.
 export function conNuevos(lecturas, l) {
-  const mios = lecturas.filter((x) => x.tipo === 'actuales').sort((a, b) => a.leido.localeCompare(b.leido)), quedan = new Set([mios.at(-1), l.datos.libro ? mios.findLast((x) => !x.datos.libro) : null]);
+  const mios = lecturas.filter((x) => x.tipo === 'actuales').sort((a, b) => a.leido.localeCompare(b.leido)), libros = mios.filter((x) => x.datos.libro);
+  // Del registro se guarda el que mandaba, aunque se leyera con el reloj atrasado.
+  const quedan = new Set(l.datos.libro ? [libros.length ? libros.reduce((a, b) => masNueva(a, b)) : null, mios.findLast((x) => !x.datos.libro)] : [mios.at(-1)]);
   return [...lecturas.filter((x) => x.tipo !== 'actuales' || quedan.has(x)), l];
 }
 
@@ -712,12 +768,14 @@ export function repartirAvisos(avisos, deExcel = []) {
   const viejos = avisos.some((t) => t.startsWith('Números del Excel de hace más de un día')) ? ['Los números de los Excel son de hace más de un día. Si al tocar «Actualizar» no cambian, es que aún no hay otros'] : [];
   return { tuyos: [...viejos, ...avisos.filter((t) => !suyo(t))], excel: avisos.filter(suyo) };
 }
-// Manda el libro de 2027 en cuanto tiene algo dentro. Con el libro vacío se vuelve a los Excel: es la vuelta atrás.
-export const actualDe = (lecturas) => { const v = vigentes(lecturas), l = v.get('libro'); return l?.datos.filas.length ? l : v.get('actuales'); };
+// La auditoría aislada de 2026 aún permite comparar una entrega de los libros.
+// El cliente operativo filtra el historial en memoria antes de calcular o mostrar.
+export const esDeAplicacion = l => l.tipo!=='actuales' || (l.clave==='libro' && l.datos?.libro===true);
+export const actualDe = lecturas => { const l=vigentes(lecturas.filter(esDeAplicacion)).get('libro'); return l?.datos.filas.length ? l : undefined; };
 // Lo que decía el Motor de cada día, en los Excel o en el libro, para ponerlo al lado de lo vendido. Solo vale lo escrito antes de que ese día acabara.
 export function previstoDe(lecturas, q) {
   const dias = new Map();
-  for (const l of lecturas.filter((x) => x.tipo === 'actuales').sort((a, b) => a.leido.localeCompare(b.leido))) {
+  for (const l of lecturas.filter((x) => x.tipo === 'actuales').sort((a, b) => a.cuando.localeCompare(b.cuando) || (a.historial?.n??0)-(b.historial?.n??0) || a.leido.localeCompare(b.leido))) {
     const suyas = l.datos.filas.filter((f) => f.clave === 'prevision' && f.dia && f.importe != null && f.estado !== 'por confirmar' && ['normal', 'central', ''].includes(f.caso) && (f.anotado ? dia(f.anotado) : l.datos.actual) <= f.dia && (q === 'tienda' ? sitioDe(f.donde) === 'estanco' : sitioDe(f.donde) !== 'estanco' && mismaMaquina(f.donde, q)));
     for (const [f, xs] of Map.groupBy(suyas, (x) => x.dia)) if (new Set(xs.map((x) => x.importe)).size === 1) dias.set(f, xs[0].importe);
   }
@@ -725,8 +783,76 @@ export function previstoDe(lecturas, q) {
 }
 // Una máquina que estaba a cero no se ha podido vaciar para pagar: sigue a cero. Los archivos traen siempre alguna así.
 const trasPagar = ({ pagadaLibro: p, ...d }) => { const viejo = (x) => (x.cuando < p ? { ...x, importe: null, cuando: p } : x); return p ? { ...d, bancos: d.bancos?.map(viejo), huchas: d.huchas?.map((h) => (h.importe === 0 ? h : viejo(h))) } : d; };
+const afectaAlSaldo=f=>['pagado','cobrado'].includes(f.estado)||['movimiento','corte','recuento','caja','cambio','ingreso'].includes(f.clave)&&f.estado!=='por confirmar';
+export function proximoCambio(datos,ahora){
+ return (datos?.filas??[]).reduce((min,f)=>{
+   if(!f.dia||!afectaAlSaldo(f))return min;
+   const a=instante(f);
+   return a>ahora&&(!min||a<min)?a:min;
+ },'');
+}
+export function filasEfectivas(datos,ahora){
+ const avisos=[...(datos.avisos??[])],filas=[];
+ for(const f of datos.filas){
+   if(f.dia&&instante(f)>ahora&&afectaAlSaldo(f)){
+     if(f.pendienteAnterior)filas.push(f.pendienteAnterior);
+     avisos.push(f.texto+': aún no ha llegado la hora de la operación. Se conserva la situación anterior');
+   }else filas.push(f);
+ }
+ return {...datos,filas,avisos};
+}
+// El mismo pago apuntado con dos códigos y dos justificantes. Pueden ser dos pagos de verdad:
+// se avisa y no se quita ninguno. «Independiente de CÓDIGO» confirma solo esa pareja, tal como está en ese momento.
+// Dos obligaciones del traslado ya se cotejaron una por una con la relación previa del cierre.
+const SALIDAS=['pago','gasto','saca','prestamo'],ENTRADAS=['ingreso','prestamo'];
+const grupoDe=f=>f.estado==='pagado'&&SALIDAS.includes(f.clave)?'pagado':
+  f.estado==='cobrado'&&ENTRADAS.includes(f.clave)?'cobrado':
+  f.estado==='pendiente'&&SALIDAS.includes(f.clave)?'pendiente':null;
+const palabras=t=>new Set(plano(t).split(/[^\p{L}\p{N}]+/u).filter(Boolean));
+// Palabras que llevan muchos apuntes distintos: que coincidan solo esas no dice nada.
+const COMUNES=new Set('pago pagos cobro cobros factura facturas recibo recibos cuota cuotas gasto gastos compra compras cargo cargos abono ingreso prestamo devolucion reserva anticipo nomina nominas seguro seguros impuesto impuestos mes semana dia del las los una uno con por para enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre'.split(' '));
+const mismoConcepto=(a,b)=>{
+ const [x,y]=[palabras(a),palabras(b)].sort((p,q)=>p.size-q.size);
+ if(x.size>0&&[...x].every(p=>y.has(p)))return true;
+ // Dos documentos con números distintos («G-333» y «G-334») no se parecen por el resto del nombre.
+ const [n,m]=[x,y].map(s=>[...s].filter(p=>/\d/.test(p)));
+ return !(n.length&&m.length&&!n.some(p=>m.includes(p)))&&[...x].some(p=>p.length>2&&!/^\d+$/.test(p)&&!COMUNES.has(p)&&y.has(p));
+};
+// `separadas` lo pone la lectura del registro. Sin ese dato no se da nada por confirmado.
+const confirma=(f,otro)=>Boolean(f.separadas?.includes(plano(otro.codigo)));
+export function posiblesRepetidos(filas){
+ const xs=filas.filter(f=>grupoDe(f)&&f.codigo&&f.dia&&f.importe>0),pares=[];
+ xs.forEach((a,i)=>{for(const b of xs.slice(i+1)){
+   if(a.importe===b.importe&&grupoDe(a)===grupoDe(b)&&plano(a.codigo)!==plano(b.codigo)&&cerca(a.dia,b.dia)&&
+      !(esDelTraslado(a.codigo)&&esDelTraslado(b.codigo))&&
+      !confirma(a,b)&&!confirma(b,a)&&mismoConcepto(a.texto,b.texto))pares.push([a,b]);
+ }});
+ return pares;
+}
+const diceRepetido=([a,b],breve=false)=>{
+ const g=grupoDe(a),de=g==='cobrado'?'cobro':'pago',cuando=a.dia===b.dia?'el '+corta(a.dia):'el '+corta(a.dia)+' y el '+corta(b.dia);
+ const texto=plano(a.texto)===plano(b.texto)?a.texto:`${a.texto} y ${b.texto}`;
+ // Si el sitio o el medio son distintos se dicen: ayuda a ver si son dos.
+ const otros=plano(a.donde)!==plano(b.donde)||plano(a.con)!==plano(b.con),con=f=>[f.codigo,...(otros?[f.donde,f.con]:[])].filter(Boolean).join(', ');
+ if (breve) return texto+', '+euros(a.importe)+', '+cuando+' ('+con(a)+' y '+con(b)+')';
+ return `Posible ${de} repetido: ${texto}, ${euros(a.importe)}, ${cuando}, apuntado dos veces (${con(a)} y ${con(b)}). ${g==='cobrado'?'Puede estar sumado':'Puede estar restado'} dos veces. ${g==='cobrado'?'Di en el chat si es el mismo o si son dos':'Si son dos distintos, confírmalo en Inicio'}`;
+};
+// No genera pagos. La confirmación solo corresponde a las dos filas como estaban
+// al responder. Si se corrige una o hay respuestas incompatibles, se pregunta de nuevo.
+export function decisionPar(par, v) {
+  const filas = par.map(f => JSON.stringify(Object.entries(f)
+    .filter(([k]) => k !== 'separadas').sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0))).sort();
+  const clave = 'distintos|registro|' + JSON.stringify(par.map(f=>f.codigo).sort());
+  const ref = JSON.stringify(filas), respuesta = dato(v,clave);
+  return { clave, ref, aceptada: respuesta?.si === true && respuesta.ref === ref,
+    texto: diceRepetido(par,true) };
+}
 export function juntarTodo(base, lecturas, v, ahora) {
-  const l = actualDe(lecturas), ls = [...vigentes(lecturas).values()], hoy = dia(ahora);
+  lecturas=lecturas.filter(esDeAplicacion);
+  const lectura = actualDe(lecturas), ls = [...vigentes(lecturas).values()], hoy = dia(ahora);
+  // Que se haya importado una previsión de pago no significa que ya se pagó.
+  // Al cambiar de hora se recalcula desde la lectura guardada, sin otra carga.
+  const l=lectura&&{...lectura,datos:filasEfectivas(lectura.datos,ahora)};
   if (!l) {
     const ya = pagadas(v);
     const pendientes = lista(v, 'saca').filter(s => !s.varios && !ya.has(s.datos.pago)).map(s => s.datos.pago);
@@ -737,10 +863,15 @@ export function juntarTodo(base, lecturas, v, ahora) {
   const maquinas = ls.flatMap((x) => (x.tipo === 'valor' ? x.datos.huchas : x.tipo === 'recogidas' ? x.datos.hechas : [])).map((x) => x.maquina);
   const d = conCorte(trasPagar(conCobrados(conRecibos(despues(componer(antes({ ...base, maquinas: [...new Set(maquinas)] }, l.datos, v, ahora, ls), lecturas, ahora, v)), lecturas, ls), lecturas)), v);
   if (l.datos.libro && lecturas.some(x=>x.tipo==='apuntes' && x.datos.xs.some(f=>f[4]==='devuelto'))) {
-    for (const x of gastos(lecturas).sin) {
+    for (const x of gastos(lecturas,{ahora}).sin) {
       if (x.importe<0 && !x.devuelto && x.aviso)
         d.dudas.push('Comprobar la devolución del '+corta(x.dia)+' en '+x.nota+' · '+x.aviso);
     }
   }
-  return l.datos.libro ? conLibro(d) : d;
+  const comprobado=conciliar(d,l.datos,lecturas,ls);
+  const vista=vistaPlanes(lecturas,ahora,comprobado.turnos,comprobado.ajustes?.turnos);
+  const fiscal=reconstruirFiscal(lecturas,l.datos.filas,ahora);
+  const motorHeredado=l.datos.filas.filter(f=>f.clave==='prevision'&&f.estado!=='por confirmar')
+    .map(f=>({local:f.donde,dia:f.dia,escenario:f.caso,importe:f.importe,anotado:f.anotado,origen:'motor'}));
+  return {...conLibro(comprobado),fiscal,ejercicio:ejercicioDe(lecturas),hipotesis:{historial:vista.historial,filas:vista.filas,motorHeredado}};
 }

@@ -1,20 +1,27 @@
 // Pone al día este aparato con los demás. Cada aparato escribe solo SU caja.
 // Si la caja de otro falta, está dañada o es más vieja que la que hay aquí, se deja una copia
 // en un archivo aparte: nunca encima, porque su dueño puede estar subiendo una más nueva.
+import { masNueva } from './archivos.js';
 
 // De esto solo vale lo último, y lo viejo se quita al leer lo nuevo. La copia de fuera todavía lo tiene: no se recupera, o la caja crecería sin parar.
 const SOLO_LO_ULTIMO = new Set(['actuales', 'calendario', 'super', 'existencias']);
+// Un registro con una anotación posterior al comienzo de la caja se ha leído después de ese comienzo,
+// diga lo que diga el reloj del aparato. Si todo lo anotado es anterior, decide la hora de lectura, como en lo demás.
+const enHora = (t) => { const d = new Date(t ?? ''); return Number.isNaN(+d) ? '' : d.toISOString(); };
+const deAhora = (x, desde) => (x.creado ?? x.leido ?? '') >= desde || (x.tipo === 'actuales' && x.clave === 'libro' && enHora(x.cuando) >= desde);
 // El dueño junta lo suyo que encuentre fuera y aquí no esté. Dice si ha cambiado algo.
 export function fundir(mia, fuera) {
   const desde = mia.datos?.empezado ?? '';
   let cambia = false;
   for (const k of ['apuntes', 'lecturas', 'manuales']) {
     const tengo = new Set((mia[k] ??= []).map((x) => x.id));
-    const cual = (x) => (x.tipo === 'existencias' ? x.clave : x.tipo), pasada = (x) => k === 'lecturas' && SOLO_LO_ULTIMO.has(x.tipo) && mia[k].some((y) => cual(y) === cual(x) && y.leido >= x.leido);
-    const nuevos = (fuera[k] ?? []).filter((x) => !tengo.has(x.id) && !pasada(x) && (x.creado ?? x.leido ?? '') >= desde);
+    // El registro se compara con la regla de la cuenta (anotación y número de líneas), no con el reloj del aparato.
+    const cual = (x) => (['existencias', 'actuales'].includes(x.tipo) ? x.clave : x.tipo), gana = (y, x) => (x.tipo === 'actuales' ? masNueva(y, x) === y : y.leido >= x.leido), pasada = (x) => k === 'lecturas' && SOLO_LO_ULTIMO.has(x.tipo) && mia[k].some((y) => cual(y) === cual(x) && gana(y, x));
+    const nuevos = (fuera[k] ?? []).filter((x) => !tengo.has(x.id) && !pasada(x) && deAhora(x, desde));
     if (nuevos.length) { mia[k].push(...nuevos); cambia = true; }
   }
   if (!mia.datos && fuera.datos) { mia.datos = fuera.datos; cambia = true; }
+  // La revisión cuenta los guardados de este aparato. Tiene que seguir subiendo o los demás no aceptarían los siguientes.
   if (fuera.vez > mia.vez) { mia.vez = fuera.vez; cambia = true; }
   return cambia;
 }

@@ -3,7 +3,7 @@
 import { euros, corta, dia, sumarDias, diasEntre } from './dinero.js';
 import { vigentes, claseDe } from './archivos.js';
 import { plano } from './leer.js';
-import { actualDe } from './actuales.js';
+import { actualDe, filasEfectivas } from './actuales.js';
 import { apuntesDe, nombreBanco } from './movimientos.js';
 import { el, boton } from './apuntar.js';
 
@@ -16,8 +16,10 @@ const deQuien = (f) => { const k = f.clave === 'pago' ? (f.estado === 'pagado' ?
 const juntan = (xs, total, n = 3) => { for (const [i, x] of xs.entries()) { if (n < 3 && x.importe === total) return [x]; const r = n > 1 && x.importe < total && juntan(xs.slice(i + 1), total - x.importe, n - 1); if (r) return [x, ...r]; } return null; };
 
 // `movs`: los movimientos de la caja con lo que se haya dicho de ellos en la aplicación.
-export function gastos(lecturas, { desde = DESDE, movs = [] } = {}) {
-  const filas = (actualDe(lecturas)?.datos.libro ? actualDe(lecturas).datos.filas : []).filter((f) => f.dia && f.importe != null), ls = [...vigentes(lecturas).values()], bancos = [...apuntesDe(lecturas)], hechos = [], dudosos = [];
+export function gastos(lecturas, { desde = DESDE, movs = [], ahora = null } = {}) {
+  const bruto=actualDe(lecturas)?.datos;
+  const datos=bruto?.libro&&ahora?filasEfectivas(bruto,ahora):bruto;
+  const filas = (datos?.libro ? datos.filas : []).filter((f) => f.dia && f.importe != null && (!ahora || f.dia+'T'+(f.hora??'00:00')<=ahora)), ls = [...vigentes(lecturas).values()], bancos = [...apuntesDe(lecturas)], hechos = [], dudosos = [];
   for (const f of filas) {
     const de = deQuien(f); if (!de || f.dia < desde || f.caso === 'no es gasto') continue;
     const x = { dia: f.dia, de, texto: f.texto, importe: f.caso === 'devuelto' ? -f.importe : f.importe, genero: f.caso === 'genero', nota: 'libro' }; if (f.estado === 'por confirmar') dudosos.push(x); else hechos.push(x);
@@ -167,10 +169,11 @@ export function mes(g, m) {
 
 // ---- Pantalla
 const $ = (id) => document.getElementById(id), MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'], nombre = (m) => `${MESES[+m.slice(5) - 1]} de ${m.slice(0, 4)}`;
-let cual = null, modo = 'estanco', ctx = null, deCaja = [];
+let cual = null, modo = 'estanco', ctx = null, deCaja = [], instanteGastos = null;
 const linea = (t, i, nota, clase = '') => { const li = el('li', clase), a = el('div', 'linea'), n = el('div'); n.append(el('div', '', t)); if (nota) n.append(el('small', '', nota)); a.append(n, el('strong', '', euros(i))); li.append(a); return li; };
-export function pintarGastos(lecturas, movs = deCaja) {
-  ctx = lecturas; deCaja = lecturas ? movs : []; const s = $('gastos'), sitio = $('filasGastos'), g = lecturas ? gastos(lecturas, { movs }) : { meses: [] }; s.hidden = !g.meses.length; sitio.replaceChildren(); $('resumenGastos').textContent = ''; if (s.hidden) return;
+export function pintarGastos(lecturas, movs = deCaja, ahora = instanteGastos) {
+  instanteGastos=lecturas?ahora:null;
+  ctx = lecturas; deCaja = lecturas ? movs : []; const s = $('gastos'), sitio = $('filasGastos'), g = lecturas ? gastos(lecturas, { movs, ahora }) : { meses: [] }; s.hidden = !g.meses.length; sitio.replaceChildren(); $('resumenGastos').textContent = ''; if (s.hidden) return;
   if (!g.meses.includes(cual)) [cual] = g.meses; const r = mes(g, cual), nota = (t, clase = 'nota') => sitio.append(el('p', clase, t));
   $('resumenGastos').textContent = `${nombre(cual)}: ${euros(r.estanco.total)} del estanco y ${euros(r.casa.total)} de casa`;
   const elige = el('select'); elige.setAttribute('aria-label', 'Qué mes'); elige.append(...g.meses.map((m) => Object.assign(el('option', '', nombre(m)), { value: m }))); elige.value = cual;

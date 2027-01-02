@@ -7,7 +7,7 @@ import { calcular } from './saca.js';
 const $ = (id) => document.getElementById(id), plano = (t) => (t ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
 const CASO = { '': 'normal', normal: 'normal', central: 'normal', flojo: 'poco', floja: 'poco', poco: 'poco', prudente: 'poco' };
 // Las dos últimas, por la fecha en que se dieron por buenas y, el mismo día, por la hora.
-const dos = (lecturas) => [...new Map(lecturas.filter((l) => l.tipo === 'actuales').map((l) => [l.id, l])).values()].sort((a, b) => a.cuando.localeCompare(b.cuando) || a.leido.localeCompare(b.leido)).slice(-2);
+const dos = (lecturas) => [...new Map(lecturas.filter((l) => l.tipo === 'actuales').map((l) => [l.id, l])).values()].sort((a, b) => a.cuando.localeCompare(b.cuando) || (a.historial?.n??0)-(b.historial?.n??0) || a.leido.localeCompare(b.leido)).slice(-2);
 const previsiones = (l) => {
   const m = new Map();
   for (const f of l.datos.filas) { const c = CASO[plano(f.caso)]; if (f.clave !== 'prevision' || f.estado === 'por confirmar' || !f.dia || !c || f.importe == null) continue; const k = `${f.dia}|${plano(f.donde)}|${f.hora ?? ''}`; if (!m.has(k)) m.set(k, { dia: f.dia, donde: f.donde }); m.get(k)[c] = f.importe; }

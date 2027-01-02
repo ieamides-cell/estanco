@@ -42,3 +42,28 @@ export function pintarGemelos(x) {
   };
   $('filasGemelos').replaceChildren(el('h2', null, '¿Está apuntado dos veces?'), el('p', 'nota', p.suman ? 'Se parecen mucho. Mientras no lo digas, se cuentan los dos.' : 'Solo puede valer uno. Di cuál.'), ...fila(a, b, 'primero'), ...fila(b, a, 'segundo'), ...(igual ? [boton('Es lo mismo: dejar solo uno', () => responde([[b.clave, null]]))] : []), ...(p.suman ? [boton('Son dos cosas distintas', () => responde([[claveDistintos(a.clave, b.clave), { si: true }]]))] : []));
 }
+
+// Parejas del registro, incluida la posibilidad de retirar una confirmación.
+export function pintarPares(pares, guardar) {
+  const caja = $('paresLibro');
+  caja.replaceChildren(); caja.hidden = !pares?.length;
+  if (caja.hidden) return;
+  for (const {clave, ref, texto, aceptada} of pares) {
+    const grupo = el(aceptada ? 'details' : 'div');
+    grupo.append(el(aceptada ? 'summary' : 'h2', '', aceptada ? 'Pagos confirmados como distintos' : '¿Son dos pagos distintos?'),
+      el('p', '', texto), el('p', 'nota', 'Se mantienen los dos pagos. Esta respuesta solo cambia el aviso.'));
+    const b = el('button', 'suave', aceptada ? 'Volver a revisar' : 'Son dos distintos');
+    const aviso = el('p', 'aviso'); aviso.setAttribute('role','status');
+    b.type = 'button';
+    b.addEventListener('click', async () => {
+      if (!b.isConnected || b.disabled) return;
+      b.disabled = true;
+      try {
+        const fallo = await guardar([[clave, aceptada ? null : {si:true,ref}]]);
+        if (fallo) aviso.textContent = fallo;
+      } catch { aviso.textContent = 'No se ha podido confirmar. Vuelve a comprobar el aviso.'; }
+      finally { b.disabled = false; }
+    });
+    grupo.append(b,aviso); caja.append(grupo);
+  }
+}

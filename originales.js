@@ -5,7 +5,8 @@ import { guarda, saca, azar, b64, deB64 } from './cofre.js';
 import { url64 } from './pase.js';
 import { csv } from './leer.js';
 import { sinAnotar, repetido } from './diario.js';
-import { LIBRO, LISTA } from './actuales.js';
+import { LIBRO, leerLibro } from './actuales.js';
+import { admisible, admitidoEnCopia } from './integridad.js';
 import { ARCHIVO } from './calendario.js';
 import { fecha } from './copia.js';
 
@@ -61,21 +62,21 @@ export async function deCarpeta(c) {
   const interrumpida = { enCurso:true, entera:false, sello:null, lista:async () => [] };
   if (await archivo(c,'DIA_EN_CURSO')) return interrumpida;
   const d = await c.getDirectoryHandle(DIARIO).catch(no), ind = await archivo(d, INDICE), libro = await archivo(c, LIBRO), sueltos = [[LIBRO, libro], [ARCHIVO, await archivo(c, ARCHIVO)]];
-  const lista = await archivo(c, LISTA); sueltos.push([LISTA, lista]);
-  if (lista) for (const [n] of csv(new Uint8Array(await lista.arrayBuffer())).slice(1)) if (/^[\w-]+\.xlsx$/.test(n)) sueltos.push([n, await archivo(c, n)]);
+  // El archivo histórico de 2026 se conserva fuera del circuito diario.
+  // El lector de recuperación de copias antiguas se mantiene compatible.
   const hay = sueltos.filter(([, f]) => f);
   const [cab = [], ...filas] = ind ? csv(new Uint8Array(await ind.arrayBuffer())) : [];
   // El lector CSV puede dejar una celda vacía extra si el nombre lleva «;» entre comillas.
   const validas = filas.filter(f => f.length >= CABECERA.length && f.slice(0,6).every(Boolean) && !f.slice(6).some(Boolean)
-    && /^[0-9a-f]{64}$/.test(f[0]) && /^[^/]+\/[^/]+$/.test(f[1]));
+    && admisible(f));
   const sinFila = await sinAnotar(d, validas.map(f => f[1]));
-  const entera = CABECERA.every((x,i) => x === cab[i]) && validas.length === filas.length
-    && !repetido(validas) && !sinFila;
+  const registro=libro&&await leerLibro(async()=>contenidoDe(libro));
+  const entera=!!registro?.lectura?.datos.filas.length && ((!ind&&!sinFila)||CABECERA.every((x,i)=>x===cab[i]))
+    && validas.length===filas.length && !repetido(validas) && !sinFila;
   if (await archivo(c,'DIA_EN_CURSO')) return interrumpida;
   return {
     entera,
-    // Antes del primer documento pueden existir solo los Excel o el libro.
-    indiceDanado: !entera && Boolean(ind || sinFila),
+    indiceDanado: !entera,
     sello: [ind, ...hay.map(([, f]) => f)].map((f) => (f ? `${f.name}.${f.size}.${f.lastModified}` : '')).join('|'),
     async lista() {
       const meses = new Map(), salen = [];
@@ -117,7 +118,16 @@ function ultimaAnotacion(archivos) {
 const marca = (a) => (a.indice ? a.huella : `${a.ruta}|${a.huella}`);
 // `drive`: { paquetes, bajar, subir }. `sabe`: lo que lleva cada paquete, apuntado en este aparato para no bajarlos otra vez. Si se pierde, se rehace.
 // `llaveDe`: con qué se abre un paquete de una contraseña de antes. `sigue()`: si la aplicación continúa abierta.
-export async function copiar({ hay, con, llaveDe, drive, completa = false, sabe = {}, apunta = async () => {}, sigue = () => true, ahora = Date.now }) {
+// La referencia se conserva fuera del depósito. La lista que este devuelve
+// por sí sola no distingue un respaldo antiguo de un último lote desaparecido.
+export function verificarReferencia(esperada, actual){
+  if (!Number.isSafeInteger(esperada?.cuando)||esperada.cuando<=0||!/^[a-f0-9]{64}$/.test(esperada?.seleccion??''))
+    mal('Falta la referencia independiente del último respaldo confirmado. No se puede verificar la fecha de recuperación');
+  if (actual?.cuando!==esperada.cuando||actual?.seleccion!==esperada.seleccion)
+    mal('Falta o no coincide el último respaldo confirmado. Comprueba el depósito y su referencia por separado');
+}
+export async function copiar({ hay, con, llaveDe, drive, referencia, completa = false, sabe = {}, apunta = async () => {}, sigue = () => true, ahora = Date.now }) {
+  if(hay.some(a=>!admitidoEnCopia(a)))mal('Hay un archivo fuera del registro y los originales admitidos');
   const lista = await drive.paquetes(), estan = new Set(lista.map((p) => p.id)), r = { nuevos: 0, total: hay.length, faltan: [], sinAbrir: 0 };
   for (const [id, s] of Object.entries(sabe)) if (!estan.has(id) && ahora() - s.cuando > RECIEN) delete sabe[id]; // lo han quitado de Drive: se vuelve a subir
   for (const p of lista) {
@@ -152,6 +162,9 @@ export async function copiar({ hay, con, llaveDe, drive, completa = false, sabe 
   const seleccion = completa ? hay.map(({ruta,huella,indice})=>({ruta,huella,indice})).sort((a,b)=>a.ruta<b.ruta?-1:a.ruta>b.ruta?1:0) : null;
   const firma = seleccion && await huella(txt.encode(JSON.stringify(seleccion)));
   const ultima = Object.values(sabe).filter(x=>x.seleccion).sort((a,b)=>b.cuando-a.cuando)[0];
+  if (referencia) verificarReferencia(referencia,ultima);
+  if (completa && Object.entries(sabe).some(([id,s])=>s.lleva && !estan.has(id)))
+    mal('Falta un paquete conocido en el depósito. Vuelve a comprobarlo antes de confirmar la copia');
   const anterior = Object.values(sabe).map(s=>s.anotacion || '').sort().at(-1);
   const local = hay.find(a=>a.ruta===LIBRO);
   if (completa && !local && ultimos.has(LIBRO))
@@ -193,11 +206,18 @@ export async function copiar({ hay, con, llaveDe, drive, completa = false, sabe 
     else lote.push({...a,contenido});
   }
   if (!sigue()) return null;
-  await sube(Boolean(seleccion && !r.faltan.length),r.faltan.length>0); return r;
+  await sube(Boolean(seleccion && !r.faltan.length),r.faltan.length>0);
+  if (completa&&!r.faltan.length&&!r.sinAbrir) {
+    const final=Object.values(sabe).filter(x=>x.seleccion&&x.lleva).sort((a,b)=>b.cuando-a.cuando)[0];
+    const ref={cuando:final?.cuando,seleccion:firma};
+    verificarReferencia(ref,final);
+    r.referencia=ref;
+  }
+  return r;
 }
 
 // ---- Recuperarlo todo en una carpeta vacía
-export async function recuperar({ carpeta, drive, llaveDe, elegirIncompleta, dice = () => {}, sigue = () => true }) {
+export async function recuperar({ carpeta, drive, referencia, comprobar, llaveDe, elegirIncompleta, dice = () => {}, sigue = () => true }) {
   for await (const _ of carpeta.keys()) mal('Elige una carpeta vacía: así no se pisa nada');
   const lista = await drive.paquetes().catch((e) => { if (e.dicho) throw e; console.error(e); return mal('No se ha podido mirar en Drive. Mira la conexión y prueba otra vez'); }), r = { archivos: 0, sinAbrir: 0, sinBajar: 0, sirve: false }; if (!lista.length) mal('En Drive no hay copia de los archivos');
   const pon = async (d, n, b) => { const w = await (await d.getFileHandle(n, { create: true })).createWritable(); await w.write(b); await w.close(); };
@@ -222,6 +242,10 @@ export async function recuperar({ carpeta, drive, llaveDe, elegirIncompleta, dic
     if (datos) restante -= b.length;
     paquetes.push({id:p.id,cuando:c.cuando,datos,marcas,requiereSeleccion:dentro[0]?.requiereSeleccion});
   }
+  // Solo después de comprobar el cierre independiente se permite crear el
+  // primer archivo. La versión anterior íntegra también puede estar caducada.
+  if (!sigue()) return null;
+  verificarReferencia(referencia,ultima && {cuando:ultima.cuando,seleccion:await huella(txt.encode(JSON.stringify(ultima.seleccion)))});
   // Una copia a medias puede ser más reciente que la última completa.
   // Nunca unir las dos ni presentar la anterior como si fuera de hoy.
   if (!sigue()) return null;
@@ -243,11 +267,13 @@ export async function recuperar({ carpeta, drive, llaveDe, elegirIncompleta, dic
   const elegidas = elegida && new Map(elegida.seleccion.map(x=>[marca(x),x]));
   if (elegidas) {
     const faltan=[...elegidas].filter(([m])=>!presentes.has(m)).map(([,x])=>x.ruta);
+    if(faltan.length&&elegida===ultima)mal('Faltan archivos del último respaldo confirmado. El destino sigue vacío');
     if (faltan.length) { r.incompleta=true; r.faltan=faltan; }
     const fuera=[...presentes].filter(x=>!x.includes('|') && !elegidas.has(x)).length;
     if (fuera) { r.otrosDiarios=fuera; r.incompleta=true; }
   }
   if (!sigue()) return null;
+  if(elegidas&&[...elegidas.values()].some(a=>!admitidoEnCopia(a)))mal('Esta selección contiene archivos ajenos al registro de la aplicación');
   await pon(carpeta,RESCATE,'pendiente');
   for (const p of paquetes) {
     if (!sigue()) return null;
@@ -269,6 +295,7 @@ export async function recuperar({ carpeta, drive, llaveDe, elegirIncompleta, dic
       const elegido = elegidas?.get(marca(original));
       if (elegidas && !elegido) continue;
       const a = elegido ? {...original, ruta:elegido.ruta, indice:elegido.indice} : original;
+      if(!admitidoEnCopia(a))mal('Archivo ajeno al registro o al índice del ensayo');
       if (!a.indice) { if (!(sueltos.get(a.ruta)?.cuando > p.cuando)) sueltos.set(a.ruta, { cuando: p.cuando, contenido: a.contenido.slice() }); continue; }
       if (hechos.has(a.huella)) continue; hechos.add(a.huella);
       const [, mes, suyo] = a.ruta.split('/'); let nombre = suyo; diario ??= await carpeta.getDirectoryHandle(DIARIO, { create: true });
@@ -282,7 +309,18 @@ export async function recuperar({ carpeta, drive, llaveDe, elegirIncompleta, dic
   if (indice.length) await pon(diario, INDICE, `\ufeff${[CABECERA, ...indice.sort((a, b) => (a[5] < b[5] ? -1 : a[5] > b[5] ? 1 : 0))].map((f) => `${f.map(casilla).join(';')}\r\n`).join('')}`);
   for (const [n, s] of sueltos) { await pon(carpeta, n, s.contenido); r.archivos += 1; }
   const verificados = ilegibles.every(id=>elegida?.anteriores?.has(id));
-  r.sirve = !r.incompleta && verificados && (sueltos.has(LIBRO) || sueltos.has(LISTA));
+  const registro=sueltos.get(LIBRO);
+  const control=registro&&await leerLibro(async()=>registro.contenido);
+  r.sirve = !r.incompleta && verificados && !!control?.lectura?.datos.filas.length;
+  // Solo esta vista de lectura puede comprobar el destino antes de retirar la marca.
+  // El resto de los lectores sigue viendo la recuperación pendiente mientras tanto.
+  if(r.sirve&&comprobar){
+    const vista={
+      getDirectoryHandle:n=>carpeta.getDirectoryHandle(n),
+      getFileHandle:async n=>{if(n===RESCATE)throw new DOMException('En comprobación','NotFoundError');return carpeta.getFileHandle(n)}
+    };
+    await comprobar(vista);
+  }
   if (r.sirve) await pon(carpeta,RESCATE,'comprobada');
   return r;
 }

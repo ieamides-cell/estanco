@@ -68,8 +68,8 @@ export function pintarEntrada() {
   $('sinAcceso').hidden = !admiteCero();
   $('formNueva').hidden = $('formNueva').inert = !admiteEjemplo();
   $('diceUnir').textContent = !conGoogle ? 'No se ha podido preparar la conexión. Vuelve a abrir la aplicación con internet.'
-    : pase ? 'Entra con la cuenta de Google donde se guardan las cajas. Después escribe la contraseña de la aplicación.'
-    : `${DONDE}. Abre el código con la cámara de este aparato. Usa la cuenta de las cajas y después la contraseña de la aplicación.`;
+    : pase ? 'Elige la cuenta de Google del estanco donde se guardan las cajas. Si no aparece, pulsa «Usar otra cuenta». Después escribe la contraseña de la aplicación.'
+    : `${DONDE}. Abre el código con la cámara de este aparato. Elige la cuenta de Google del estanco donde se guardan las cajas. Si no aparece, pulsa «Usar otra cuenta».`;
 }
 export function pintarConexion(verdad, alCambiar, alPonerAlDia) {
   cambia = alCambiar; ponerAlDia = alPonerAlDia;

@@ -16,6 +16,12 @@ async function con(tienda, modo, hacer) {
   } finally { bd.close(); }
 }
 export const guardarCaja = (caja) => con('cajas', 'readwrite', (s) => s.put(caja, caja.aparato));
+export const guardarCorte=(caja,indice)=>indice?
+  con(['cajas','ajustes'],'readwrite',(c,a)=>{
+    const puesta=c.put(caja,caja.aparato);
+    a.put(indice,'vistosDiario');
+    return puesta;
+  }):guardarCaja(caja);
 export const leerCajas = () => con('cajas', 'readonly', (s) => s.getAll());
 export const guardarAjuste = (k, v) => con('ajustes', 'readwrite', (s) => s.put(v, k));
 const ponerBorradores = (a, datos) => {

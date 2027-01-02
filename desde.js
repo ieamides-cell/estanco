@@ -1,6 +1,7 @@
 // Por qué ha cambiado la cifra desde el último día que se miró en este aparato. Compara dos fotos de la cuenta; no calcula nada nuevo.
 import { el } from './apuntar.js';
 import { euros, corta, larga, dia } from './dinero.js';
+import { referenciaCiclo } from './ciclo.js';
 
 const $ = (id) => document.getElementById(id);
 const SUMAS = { efectivo: 'Efectivo', maquinas: 'Dentro de las máquinas', banco: 'En los bancos', espera: 'Lo que se espera' };
@@ -32,9 +33,20 @@ export const diceDesde = (c) => `${c.dif ? `${euros(Math.abs(c.dif))} ${c.dif < 
 let tengo; // undefined: aún no se ha leído lo guardado
 export const ponerFotos = (x) => { tengo = x ?? null; };
 // Devuelve lo que hay que guardar, o nada si no ha cambiado.
-export function pintarDesde(foto) {
+export const inicioCiclo=()=>tengo?.inicioCiclo??null;
+export const inicioPedido=()=>tengo?.pedidoCiclo??null;
+export function pintarDesde(foto,ciclo=null) {
   let nuevo = null;
-  if (tengo !== undefined && foto) { const s = siguiente(tengo, foto), sin = (x) => JSON.stringify([x?.antes, { ...x?.hoy, cuando: x?.hoy && dia(x.hoy.cuando) }]); if (sin(s) !== sin(tengo)) nuevo = s; tengo = s; }
+  if (tengo !== undefined && foto) {
+    const s = siguiente(tengo, foto);
+    s.inicioCiclo=referenciaCiclo(tengo?.inicioCiclo,ciclo);
+    const previo=tengo?.pedidoCiclo;
+    const seMantiene=previo && previo.saca===s.inicioCiclo?.saca && previo.corte===s.inicioCiclo?.corte;
+    s.pedidoCiclo=seMantiene ? previo : ciclo?.origen==='diaPedido'?ciclo:null;
+    const sin = x => JSON.stringify([x?.inicioCiclo,x?.pedidoCiclo,x?.antes, { ...x?.hoy, cuando: x?.hoy && dia(x.hoy.cuando) }]);
+    if (sin(s) !== sin(tengo)) nuevo = s;
+    tengo = s;
+  }
   const c = foto && tengo ? compara(tengo) : null; $('desde').hidden = !c;
   $('resumenDesde').textContent = c ? diceDesde(c) : '';
   $('filasDesde').replaceChildren(...(c ? [el('p', 'nota', `El ${larga(c.cuando)} ${cuanto(c.antes, true)}. Ahora ${cuanto(c.ahora)}. Esto es lo que ha cambiado:`), ...c.filas.map((x) => {
